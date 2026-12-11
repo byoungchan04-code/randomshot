@@ -5,8 +5,11 @@ import {
   MODELS, SAMPLERS, SCHEDULERS, normalizeModelKey, isV5, effectiveParams, costHint, buildPayload,
   generateImage, fetchSubscription, randomSeed,
 } from './nai.js';
+import { initStyle, renderStyle } from './style.js';
+import { initDesigner, openDesigner } from './designer.js';
+import { initCharThumbs, fillSlotThumb, fillResultThumbs, openCharThumb, removeOwnThumb } from './charthumbs.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const STATE_KEY = 'rs.state.v1';
 const TOKEN_KEY = 'rs.token';
 const POOL_KEY = 'poolBlob';
@@ -121,6 +124,7 @@ let installEvent = null;
 let currentTab = 'generate';
 let modalOpen = null;
 let historyUrls = [];
+let bundleInfo = null;
 
 // ---------------------------------------------------------------- 공통 UI
 let toastTimer = null;
@@ -143,22 +147,34 @@ function switchTab(name) {
 
 function render(name = currentTab) {
   ({ generate: renderGenerate, filter: renderFilter, prompt: renderPrompt, character: renderCharacter,
-    history: renderHistory, settings: renderSettings })[name]();
+    style: renderStyle, history: renderHistory, settings: renderSettings })[name]();
 }
 
 function openModal(kind) {
   modalOpen = kind;
   history.pushState({ modal: kind }, '');
 }
+// guard: 뒤로 가기로 닫기 전에 물어본다(false 면 닫지 않는다). cleanup: 닫힐 때 한 번 부른다.
+let modalGuard = null;
+let modalCleanup = null;
+function setModalGuard(fn) { modalGuard = fn; }
+function setModalCleanup(fn) { modalCleanup = fn; }
 function closeModal(fromPop = false) {
   if (!modalOpen) return;
   const kind = modalOpen;
   modalOpen = null;
+  modalGuard = null;
+  if (modalCleanup) { const f = modalCleanup; modalCleanup = null; try { f(); } catch (e) { console.warn(e); } }
   if (kind === 'sheet') { $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true; $('#sheet').innerHTML = ''; }
   if (kind === 'viewer') { $('#viewer').hidden = true; $('#viewer').innerHTML = ''; }
+  if (kind === 'designer') { $('#designer').hidden = true; $('#designer').innerHTML = ''; }
   if (!fromPop) history.back();
 }
-window.addEventListener('popstate', () => { if (modalOpen) closeModal(true); });
+window.addEventListener('popstate', () => {
+  if (!modalOpen) return;
+  if (modalGuard && !modalGuard()) { history.pushState({ modal: modalOpen }, ''); return; }
+  closeModal(true);
+});
 
 function openSheet(html, onMount) {
   if (modalOpen) closeModal();
@@ -246,8 +262,23 @@ async function fetchBundleInfo() {
     const r = await fetch(BUNDLE_URL, { cache: 'no-store' });
     if (!r.ok) return null;
     const b = await r.json();
-    return b && b.format === 'randomshot-bundle' ? b : null;
+    if (b && b.format === 'randomshot-bundle') { bundleInfo = b; pruneDataCache(b); return b; }
+    return null;
   } catch { return null; }
+}
+
+// 캐릭터 파츠 · 작가 목록이 새 버전으로 바뀌면 예전 버전(?v=)을 서비스워커 캐시에서 지운다.
+async function pruneDataCache(b) {
+  try {
+    if (!('caches' in window) || !(await caches.has('randomshot-data'))) return;
+    const keep = new Set([b.designer?.version, b.artists?.v5?.version, b.artists?.v45?.version, b.chars?.version].filter(Boolean));
+    if (!keep.size) return;
+    const cache = await caches.open('randomshot-data');
+    for (const req of await cache.keys()) {
+      const v = new URL(req.url).searchParams.get('v');
+      if (v && !keep.has(v)) await cache.delete(req);
+    }
+  } catch (e) { console.warn('cache prune failed', e); }
 }
 
 function poolProgressText() {
@@ -443,6 +474,71 @@ async function generateOnce() {
     toast(e.message, true);
     const st = e.status ?? 0;
     return { ok: false, status: st, fatal: [400, 401, 402, 403].includes(st) };
+  } finally {
+    setBusy(false);
+  }
+}
+
+// ---------------------------------------------------------------- 캐릭터 디자인의 시험 생성
+// 'naia' = NAIA 캐릭터 제작 V5 와 같은 틀(V5 Full Medium · CFG 5 · 전신 · 투명 배경, 작가 없음).
+// 'preset' = 지금 프리셋(모델 · 선행 프롬프트의 작가 · 샘플러)으로 같은 캐릭터를 그린다.
+const DESIGN_TEMPLATE = '{count}, -1::artist collaboration ::, {pose}, year 2024, masterpiece, very aesthetic, '
+  + 'high complexity, -0.25::low complexity, detailed background, sepia, muted color ::, '
+  + '0.15::ultra complexity ::, no text, transparent background';
+const DESIGN_POSE = 'standing, full body';
+export const DESIGN_RES = { standard: [832, 1216], high: [1024, 1536], ultra: [1152, 1728] };
+const COUNT_TAG = { girl: '1girl', boy: '1boy', other: '1other' };
+
+function designSpec(style, res) {
+  const [width, height] = DESIGN_RES[res] || DESIGN_RES.standard;
+  if (style === 'preset') {
+    const p = preset();
+    const e = effectiveParams({ model: normalizeModelKey(p.model), steps: Number(p.steps) || 28, cfg: Number(p.cfg),
+      rescale: Number(p.rescale) || 0, sampler: p.sampler, scheduler: p.scheduler, varPlus: !!p.varPlus, width, height });
+    return { ...e, label: `${MODELS[e.model].label.replace(/ \(.*\)$/, '')} · 프리셋 '${p.name}'`, cost: costHint(e).text };
+  }
+  const e = effectiveParams({ model: 'NAID5FM', steps: 28, cfg: 5, rescale: 0, sampler: 'k_euler_ancestral', scheduler: 'karras',
+    varPlus: false, width, height });
+  return { ...e, label: 'V5 Full Medium · NAIA 캐릭터 제작 틀', cost: width * height > 1048576 ? 'Anlas 소모(큰 해상도)' : costHint(e).text };
+}
+
+async function generateDesign({ prompt: charPrompt, gender = 'girl', style = 'naia', res = 'standard', seed = null }) {
+  const token = getToken();
+  if (!token && !S.gen.mock) throw new Error('설정에서 NovelAI 영구 토큰을 먼저 넣어주세요');
+  if (busy) throw new Error('지금 다른 그림을 생성 중입니다');
+  const spec = designSpec(style, res);
+  const count = COUNT_TAG[gender] || '1girl';
+  let built;
+  let presetName = '캐릭터 디자인';
+  if (style === 'preset') {
+    const p = preset();
+    presetName = `캐릭터 디자인 · ${p.name}`;
+    const v3 = MODELS[spec.model].profile === 'v3'; // V3 는 캐릭터 칸이 없어 본문에 넣는다
+    const body = `${count}, solo, ${DESIGN_POSE}, simple background, white background${v3 ? `, ${charPrompt}` : ''}`;
+    built = assemble({ preset: p, body, source: [], characters: v3 ? [] : [{ prompt: charPrompt, uc: '', enabled: true }],
+      useCharacters: !v3, wildcards: S.wildcards, expand: true });
+  } else {
+    built = { prompt: DESIGN_TEMPLATE.replace('{count}', count).replace('{pose}', DESIGN_POSE), negative: '',
+      characters: [{ prompt: charPrompt, uc: '' }] };
+  }
+  const useSeed = Number(seed) > 0 ? Number(seed) : randomSeed();
+  const req = buildPayload({ ...built, model: spec.model, width: spec.width, height: spec.height, steps: spec.steps,
+    cfg: spec.cfg, rescale: spec.rescale, sampler: spec.sampler, scheduler: spec.scheduler, seed: useSeed, varPlus: spec.varPlus });
+  const sent = req.payload.parameters;
+  setBusy(true);
+  try {
+    const blob = S.gen.mock ? await mockImage(sent.width, sent.height, charPrompt, useSeed) : await generateImage(token, req);
+    const meta = {
+      time: Date.now(), prompt: built.prompt, negative: sent.negative_prompt, characters: built.characters,
+      model: spec.model, width: sent.width, height: sent.height, seed: useSeed, steps: sent.steps,
+      cfg: sent.scale, rescale: sent.cfg_rescale, sampler: sent.sampler, scheduler: sent.noise_schedule,
+      body: '', source: [], preset: presetName, design: true, mock: !!S.gen.mock,
+    };
+    bumpStats();
+    save();
+    saveHistory(blob, meta).catch((e) => console.error('기록 저장 실패', e));
+    refreshUsage(false);
+    return { blob, meta };
   } finally {
     setBusy(false);
   }
@@ -1075,6 +1171,13 @@ function renderCharacter() {
   const v = $('#view-character');
   v.innerHTML = `
     <div class="card"><div class="switch-row"><span><b>캐릭터 프롬프트 사용</b><br><small class="hint" style="margin:0">켜진 슬롯(최대 6)이 NovelAI 캐릭터 프롬프트로 들어갑니다 (V4 이상)</small></span>${switchHtml('useChars', S.useCharacters)}</div></div>
+    <div class="card"><h2>캐릭터 디자인</h2>
+      <p class="hint" style="margin-top:0">머리 · 눈 · 체형 · 종족 · 의상 · 소품을 썸네일로 골라 새 캐릭터를 만듭니다 (NAIA 캐릭터 파츠).</p>
+      <button class="btn primary" type="button" id="newDesign" style="width:100%;margin-top:8px">🎨 새 캐릭터 디자인</button>
+    </div>
+    <div class="card designed-card"><h2>내가 디자인한 캐릭터 <small id="designedCount"></small></h2>
+      <div id="designedSlots" class="stack"></div>
+    </div>
     <div class="card"><h2>캐릭터 찾기 <small>${pool ? `${fmt(pool.characters.length)}명` : '풀 필요'}</small></h2>
       <input type="search" id="charSearch" placeholder="이름 (영어 일부 또는 한글)" autocomplete="off">
       <div id="charResults"></div>
@@ -1083,6 +1186,7 @@ function renderCharacter() {
     <div id="slots" class="stack"></div>
     <div class="row"><button class="btn" type="button" id="addSlot">빈 슬롯 추가</button></div>`;
   $('#useChars').addEventListener('change', (e) => { S.useCharacters = e.target.checked; save(); });
+  $('#newDesign').addEventListener('click', () => openDesigner(null, () => renderCharacter()));
   let timer = null;
   $('#charSearch').addEventListener('input', (e) => {
     clearTimeout(timer);
@@ -1100,13 +1204,14 @@ function renderCharResults(q) {
   const box = $('#charResults');
   if (!pool || !q.trim()) { box.innerHTML = ''; return; }
   const res = pool.searchCharacters(q, 20);
-  box.innerHTML = res.map((r, i) => `<div class="result-item"><div class="grow">
+  box.innerHTML = res.map((r, i) => `<div class="result-item"><div class="cthumb sm" data-artist="${esc(r.name)}"><img alt=""></div><div class="grow">
       <div class="name">${esc(r.name)} ${r.ko ? `<small class="hint" style="margin:0">${esc(r.ko)}</small>` : ''}</div>
       <div class="sub">${esc(r.features || '특징 정보 없음')} · ${fmt(r.count)}</div></div>
       <div class="row" style="flex-direction:column;gap:6px">
         <button class="btn small" type="button" data-add="${i}" data-g="girl">여자</button>
         <button class="btn small" type="button" data-add="${i}" data-g="boy">남자</button>
       </div></div>`).join('') || '<div class="empty">결과 없음</div>';
+  fillResultThumbs(box);
   $$('[data-add]', box).forEach((b) => b.addEventListener('click', () => {
     const r = res[Number(b.dataset.add)];
     S.characters.unshift({ id: uid(), name: r.name, prompt: [b.dataset.g, r.name, r.features].filter(Boolean).join(', '), uc: '', enabled: true });
@@ -1116,21 +1221,55 @@ function renderCharResults(q) {
   }));
 }
 
-function renderSlots() {
-  const box = $('#slots');
-  if (!box) return;
-  box.innerHTML = S.characters.map((c, i) => `
+// 디자인 화면에서 새로 만든 캐릭터(designed)는 '내가 디자인한 캐릭터' 칸에, 나머지는 아래 슬롯 목록에 보인다.
+// 둘 다 같은 S.characters 슬롯이라 켜 두면 똑같이 생성에 들어간다.
+function prevInGroup(i) {
+  const d = !!S.characters[i].designed;
+  for (let j = i - 1; j >= 0; j--) if (!!S.characters[j].designed === d) return j;
+  return -1;
+}
+
+function slotHtml(c, i) {
+  return `
     <div class="slot ${c.enabled ? '' : 'off'}" data-slot="${i}">
       <div class="head">
         ${switchHtml(`slotOn${i}`, c.enabled, `data-on="${i}"`)}
         <input type="text" class="grow" data-cf="name" data-i="${i}" value="${esc(c.name)}" placeholder="이름 (메모)">
-        <button class="btn small" type="button" data-up="${i}" aria-label="위로" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button class="btn small" type="button" data-design="${i}" aria-label="디자인으로 편집">🎨</button>
+        <button class="btn small" type="button" data-up="${i}" aria-label="위로" ${prevInGroup(i) < 0 ? 'disabled' : ''}>↑</button>
         <button class="btn small danger" type="button" data-rm="${i}" aria-label="삭제">✕</button>
       </div>
-      <textarea data-cf="prompt" data-i="${i}" rows="3" spellcheck="false">${esc(c.prompt)}</textarea>
+      <div class="slot-body">
+        <button type="button" class="cthumb" data-cthumb="${i}" aria-label="썸네일 크게 보기"><img alt=""><span class="ini">${esc((charLabel(c) || '?').slice(0, 1))}</span></button>
+        <textarea data-cf="prompt" data-i="${i}" rows="3" spellcheck="false">${esc(c.prompt)}</textarea>
+      </div>
       <details style="margin-top:6px"><summary class="hint">캐릭터 네거티브(UC)${c.uc ? ' · 있음' : ''}</summary>
         <textarea data-cf="uc" data-i="${i}" rows="2" spellcheck="false" style="margin-top:6px">${esc(c.uc)}</textarea></details>
-    </div>`).join('') || '<div class="card empty">캐릭터 슬롯이 없습니다</div>';
+    </div>`;
+}
+
+function renderSlots() {
+  const box = $('#slots');
+  if (!box) return;
+  const designed = [];
+  const others = [];
+  S.characters.forEach((c, i) => (c.designed ? designed : others).push(slotHtml(c, i)));
+  box.innerHTML = others.join('') || '<div class="card empty">캐릭터 슬롯이 없습니다</div>';
+  const dbox = $('#designedSlots');
+  if (dbox) {
+    dbox.innerHTML = designed.join('') || '<div class="hint" style="margin:0">🎨 새 캐릭터 디자인으로 만든 캐릭터가 여기에 모입니다.</div>';
+    $('#designedCount').textContent = designed.length ? `${designed.length}명` : '';
+    bindSlots(dbox);
+  }
+  bindSlots(box);
+}
+
+function bindSlots(box) {
+  $$('[data-cthumb]', box).forEach((el) => {
+    const c = S.characters[Number(el.dataset.cthumb)];
+    fillSlotThumb(el, c);
+    el.addEventListener('click', () => openCharThumb(c, charLabel(c) || '캐릭터', () => renderSlots()));
+  });
   $$('[data-on]', box).forEach((el) => el.addEventListener('change', () => {
     const c = S.characters[Number(el.dataset.on)];
     c.enabled = el.checked;
@@ -1141,15 +1280,21 @@ function renderSlots() {
     S.characters[Number(el.dataset.i)][el.dataset.cf] = el.value;
     save();
   }));
+  $$('[data-design]', box).forEach((b) => b.addEventListener('click', () => {
+    openDesigner(Number(b.dataset.design), () => { if (currentTab === 'character') renderSlots(); });
+  }));
   $$('[data-up]', box).forEach((b) => b.addEventListener('click', () => {
     const i = Number(b.dataset.up);
-    [S.characters[i - 1], S.characters[i]] = [S.characters[i], S.characters[i - 1]];
+    const j = prevInGroup(i);
+    if (j < 0) return;
+    [S.characters[j], S.characters[i]] = [S.characters[i], S.characters[j]];
     save();
     renderSlots();
   }));
   $$('[data-rm]', box).forEach((b) => b.addEventListener('click', () => {
     const i = Number(b.dataset.rm);
     if (!confirm(`'${charLabel(S.characters[i])}' 슬롯을 지울까요?`)) return;
+    removeOwnThumb(S.characters[i].id);
     S.characters.splice(i, 1);
     save();
     renderSlots();
@@ -1500,6 +1645,21 @@ function importNaiaSettings(obj) {
 }
 
 // ---------------------------------------------------------------- 시작
+async function generateNow() {
+  switchTab('generate');
+  if (busy) { toast('지금 생성 중입니다', true); return; }
+  await generateOnce();
+}
+const ctx = {
+  get S() { return S; },
+  save, toast, openSheet, closeModal, openModal, esc, fmt, $, $$, uid, preset, isV5, switchTab, generateNow,
+  bundle: () => bundleInfo,
+  designSpec, generateDesign, isBusy: () => busy, setModalGuard, setModalCleanup,
+};
+initStyle(ctx);
+initDesigner(ctx);
+initCharThumbs(ctx);
+
 $$('.tabbar button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();

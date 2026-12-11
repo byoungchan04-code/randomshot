@@ -22,6 +22,7 @@
     <section class="view" id="view-filter" data-view="filter" hidden></section>
     <section class="view" id="view-prompt" data-view="prompt" hidden></section>
     <section class="view" id="view-character" data-view="character" hidden></section>
+    <section class="view" id="view-style" data-view="style" hidden></section>
     <section class="view" id="view-history" data-view="history" hidden></section>
     <section class="view" id="view-settings" data-view="settings" hidden></section>
   </main>
@@ -43,6 +44,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a5 5 0 100-10 5 5 0 000 10zm0 2c-5 0-9 2.5-9 5.5V22h18v-2.5C21 16.5 17 14 12 14z"/></svg>
       <span>캐릭터</span>
     </button>
+    <button type="button" data-tab="style">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 000 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 005-5C21 6.4 17 3 12 3zM6.5 12a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3-4a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm5 0a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3 4a1.5 1.5 0 110-3 1.5 1.5 0 010 3z"/></svg>
+      <span>그림체</span>
+    </button>
     <button type="button" data-tab="history">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></svg>
       <span>기록</span>
@@ -56,6 +61,7 @@
   <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
   <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true"></div>
   <div class="viewer" id="viewer" hidden role="dialog" aria-modal="true"></div>
+  <div class="designer" id="designer" hidden role="dialog" aria-modal="true"></div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="js/app.js"></script>

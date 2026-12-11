@@ -9,5 +9,25 @@
  "settings": {
   "file": "naia_settings.json",
   "version": "c526aa9b103d"
+ },
+ "designer": {
+  "version": "42edfca6f63c"
+ },
+ "artists": {
+  "v5": {
+   "file": "artists_v5.json",
+   "version": "2a86c522adf2",
+   "count": 37770
+  },
+  "v45": {
+   "file": "artists_v45.json",
+   "version": "f9e6d000022d",
+   "count": 31132
+  }
+ },
+ "chars": {
+  "file": "characters.json",
+  "version": "479d20a28904",
+  "count": 18150
  }
 }
