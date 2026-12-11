@@ -1,9 +1,11 @@
 // 캐릭터 디자인: NAIA 캐릭터 파츠(머리 · 눈 · 신체 · 종족 · 의상 · 소품 · 소지품)를 썸네일로 골라
 // 캐릭터 슬롯(NovelAI 캐릭터 프롬프트)을 만든다. NAIA 캐릭터 제작(V5)처럼 화면 안에서 바로 생성해 보고,
 // 고른 그림은 그 캐릭터의 썸네일이 된다.
+// 배경 디자인: 같은 화면으로 NAIA Interactive 장면 태그(장소 · 하늘 · 사물 · 빛)를 골라 저장된 배경을 만든다.
 import { splitPromptKeepGroups } from './prompt.js';
 import { setOwnThumb, shrinkForThumb, ownUrl } from './charthumbs.js';
 import * as A from './artists.js';
+import { loadScene, sceneThumbs } from './composer.js';
 
 let ctx = null;
 let partsPromise = null;
@@ -74,6 +76,50 @@ const $$ = (sel, root) => ctx.$$(sel, root);
 
 function version() { return ctx.bundle()?.designer?.version || ''; }
 
+// 배경 디자인의 묶음: NAIA Interactive 장면 슬롯의 축을 배경 만들기 순서로 다시 묶는다.
+const BG_BLOCKS = [
+  ['place', '장소', ['loc_place', 'loc_indoor', 'loc_nature', 'loc_water', 'loc_backdrop']],
+  ['sky', '하늘 · 시간', ['loc_sky', 'loc_weather', 'loc_time', 'event']],
+  ['thing', '구조물 · 사물', ['loc_object', 'obj_furniture', 'ani_plant', 'obj_vehicle', 'obj_food', 'obj_container', 'obj_tech', 'obj_play', 'obj_etc']],
+  ['life', '동물', ['ani_mammal', 'ani_bird', 'ani_aqua', 'ani_bug', 'ani_etc']],
+  ['light', '빛 · 효과', ['fx_light', 'fx_tone', 'fx_effect']],
+  ['view', '구도', ['view_angle', 'view_layout']],
+];
+let bgPromise = null;
+function loadBgParts() {
+  if (!bgPromise) {
+    bgPromise = loadScene().then((sc) => {
+      const secs = new Map();
+      for (const cat of sc.cats) for (const sec of cat.secs) secs.set(sec.key, sec);
+      const blocks = BG_BLOCKS.map(([key, label, axes]) => ({
+        key, label,
+        parts: axes.map((a) => secs.get(a)).filter(Boolean)
+          .map((sec) => ({ key: sec.key, label: sec.label, tags: sec.tags, thumbs: true, adult: !!sec.adult, scene: true })),
+      })).filter((b) => b.parts.length);
+      const byTag = new Map();
+      for (const b of blocks) for (const p of b.parts) for (const t of p.tags) if (!byTag.has(t[0])) byTag.set(t[0], { block: b, part: p, t });
+      return { blocks, byTag };
+    });
+    bgPromise.catch(() => { bgPromise = null; });
+  }
+  return bgPromise;
+}
+
+const KIND = {
+  char: {
+    title: '캐릭터 디자인', noun: '캐릭터', load: () => loadParts(), list: (S) => S.characters, blockKey: 'designerBlock',
+    namePh: '캐릭터 이름 (메모)', extraPh: '예: hakurei reimu, smile', negLb: '네거티브 · 이 캐릭터에서 빼고 싶은 것 (-1 가중치로 들어갑니다)',
+    negPh: '예: weapon, tail', goLb: '저장하고 생성 탭에서 그리기 ▶', emptyHint: '아래에서 고르면 묶음별로 여기에 쌓입니다',
+    stagePh: '▶ 생성을 누르면 여기에 그립니다<br><small>고른 그림이 이 캐릭터의 썸네일이 됩니다</small>',
+  },
+  bg: {
+    title: '배경 디자인', noun: '배경', load: () => loadBgParts(), list: (S) => { if (!Array.isArray(S.backgrounds)) S.backgrounds = []; return S.backgrounds; },
+    blockKey: 'bgBlock', namePh: '배경 이름 (예: 벚꽃 교정)', extraPh: '예: cherry blossoms, falling petals', negLb: '네거티브 · 이 배경에서 빼고 싶은 것 (-1 가중치로 들어갑니다)',
+    negPh: '예: people, text', goLb: '저장하고 이 배경으로 그리기 ▶', emptyHint: '장소 · 하늘 · 사물 · 빛을 고르면 여기에 쌓입니다',
+    stagePh: '▶ 생성을 누르면 사람 없이 배경만 그립니다<br><small>고른 그림이 이 배경의 썸네일이 됩니다</small>',
+  },
+};
+
 function loadParts() {
   if (!partsPromise) {
     partsPromise = (async () => {
@@ -103,8 +149,8 @@ function loadThumbs(partKey) {
  * 슬롯 프롬프트를 디자인 상태로 되돌린다. 파츠에 없는 태그는 '직접 넣은 태그'로,
  * `-1::a, b ::` 는 네거티브로 남긴다(NAIA 캐릭터 제작과 같이 캐릭터 칸 안의 음수 가중치).
  */
-function parsePrompt(prompt, byTag) {
-  let gender = 'girl';
+function parsePrompt(prompt, byTag, withGender = true) {
+  let gender = withGender ? 'girl' : null;
   let neg = '';
   const sel = [];
   const extra = [];
@@ -112,7 +158,7 @@ function parsePrompt(prompt, byTag) {
     const t = String(raw).trim();
     if (!t) return;
     const low = t.toLowerCase();
-    if (i === 0 && GENDER_TAGS.has(low)) { gender = low.replace(/^1/, ''); return; }
+    if (withGender && i === 0 && GENDER_TAGS.has(low)) { gender = low.replace(/^1/, ''); return; }
     const m = t.match(NEG_RE);
     if (m && !neg) { neg = m[1].trim(); return; }
     if (byTag.has(low)) { if (!sel.includes(low)) sel.push(low); return; }
@@ -130,24 +176,32 @@ function buildPrompt(st, data) {
 }
 
 /** slotIndex 가 없으면 새 캐릭터. onDone(slotIndex) 는 저장 뒤 부른다. */
-export async function openDesigner(slotIndex = null, onDone = () => {}) {
+export function openDesigner(slotIndex = null, onDone = () => {}) { return openKind('char', slotIndex, onDone); }
+
+/** 저장된 배경(S.backgrounds)을 만들거나 고친다. onDone(index) 는 저장 뒤 부른다. */
+export function openBgDesigner(index = null, onDone = () => {}) { return openKind('bg', index, onDone); }
+
+async function openKind(kind, slotIndex, onDone) {
   const S = ctx.S;
+  const K = KIND[kind];
+  const isBg = kind === 'bg';
   const el = $('#designer');
-  el.innerHTML = '<div class="dz-top"><b>캐릭터 디자인</b></div><div class="dz-body"><div class="empty">파츠 목록을 읽는 중…</div></div>';
+  el.innerHTML = `<div class="dz-top"><b>${K.title}</b></div><div class="dz-body"><div class="empty">목록을 읽는 중…</div></div>`;
   el.hidden = false;
   ctx.openModal('designer');
   let data;
   try {
-    data = await loadParts();
+    data = await K.load();
   } catch (e) {
     $('.dz-body', el).innerHTML = `<div class="empty">${esc(e.message)}</div><div class="row"><button class="btn" type="button" id="dzX">닫기</button></div>`;
     $('#dzX', el).addEventListener('click', () => ctx.closeModal());
     return;
   }
-  const slot = slotIndex !== null ? S.characters[slotIndex] : null;
-  const st = slot ? parsePrompt(slot.prompt, data.byTag) : { gender: 'girl', sel: [], extra: '', neg: '' };
+  const list = K.list(S);
+  const slot = slotIndex !== null ? list[slotIndex] : null;
+  const st = slot ? parsePrompt(slot.prompt, data.byTag, !isBg) : { gender: isBg ? null : 'girl', sel: [], extra: '', neg: '' };
   st.name = slot ? slot.name : '';
-  let blockKey = S.designerBlock && data.blocks.some((b) => b.key === S.designerBlock) ? S.designerBlock : data.blocks[0].key;
+  let blockKey = S[K.blockKey] && data.blocks.some((b) => b.key === S[K.blockKey]) ? S[K.blockKey] : data.blocks[0].key;
   let q = '';
   let dirty = false;
   const openParts = new Set();
@@ -169,7 +223,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
   el.innerHTML = `
     <div class="dz-top">
       <button class="btn small" type="button" id="dzClose" aria-label="닫기">←</button>
-      <input type="text" id="dzName" class="grow" placeholder="캐릭터 이름 (메모)" value="${esc(st.name)}" autocomplete="off">
+      <input type="text" id="dzName" class="grow" placeholder="${K.namePh}" value="${esc(st.name)}" autocomplete="off">
       <button class="btn small primary" type="button" id="dzSave">저장</button>
     </div>
     <div class="dz-body" id="dzBody">
@@ -177,7 +231,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
         <div class="dz-stage" id="dzStage" role="button" tabindex="0" aria-label="크게 보기"></div>
         <div class="dz-cands" id="dzCands"></div>
         <div class="row dz-opts between">
-          <div class="row" style="gap:6px">${RES.map(([k, l]) => `<button type="button" class="toggle small ${(S.designRes || 'standard') === k ? 'on' : ''}" data-res="${k}">${l}</button>`).join('')}</div>
+          <div class="row" style="gap:6px">${RES.map(([k, l]) => `<button type="button" class="toggle small ${(S.designRes || 'standard') === k ? 'on' : ''}" data-res="${k}">${l}</button>`).join('')}${isBg ? `<button type="button" class="toggle small ${S.bgLandscape ? 'on' : ''}" id="dzLand">가로</button>` : ''}</div>
           <label class="dz-check"><input type="checkbox" id="dzLock" disabled> 시드 고정 <span class="kbd" id="dzSeed" hidden></span></label>
         </div>
         <label class="field dz-artsel"><span>그림체 · 작가</span>
@@ -187,21 +241,21 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
         <p class="hint" id="dzSpec" style="margin:6px 0 0"></p>
       </div>
       <div class="row between" style="margin-top:14px">
-        <div class="row" style="gap:6px">${GENDERS.map(([k, l]) => `<button type="button" class="toggle ${st.gender === k ? 'on' : ''}" data-g="${k}">${l}</button>`).join('')}</div>
+        <div class="row" style="gap:6px">${isBg ? '<span class="hint" style="margin:0">사람 없이 배경만 시험합니다</span>' : GENDERS.map(([k, l]) => `<button type="button" class="toggle ${st.gender === k ? 'on' : ''}" data-g="${k}">${l}</button>`).join('')}</div>
         <label class="row" style="gap:6px;font-size:13px;color:var(--muted)">성인 항목 <span class="switch"><input type="checkbox" id="dzAdult" ${adult() ? 'checked' : ''}><i></i></span></label>
       </div>
       <div class="dz-sel" id="dzSel"></div>
       <label class="field" style="margin-top:10px"><span>기타 · 직접 넣을 태그 (쉼표로)</span>
-        <textarea id="dzExtra" rows="2" spellcheck="false" placeholder="예: hakurei reimu, smile">${esc(st.extra)}</textarea></label>
-      <label class="field" style="margin-top:8px"><span>네거티브 · 이 캐릭터에서 빼고 싶은 것 (-1 가중치로 들어갑니다)</span>
-        <textarea id="dzNeg" rows="1" spellcheck="false" placeholder="예: weapon, tail">${esc(st.neg)}</textarea></label>
+        <textarea id="dzExtra" rows="2" spellcheck="false" placeholder="${K.extraPh}">${esc(st.extra)}</textarea></label>
+      <label class="field" style="margin-top:8px"><span>${K.negLb}</span>
+        <textarea id="dzNeg" rows="1" spellcheck="false" placeholder="${K.negPh}">${esc(st.neg)}</textarea></label>
       <div class="mono dz-out" id="dzOut"></div>
       <div class="dz-blocks" id="dzBlocks">${data.blocks.map((b) => `<button type="button" class="toggle ${b.key === blockKey ? 'on' : ''}" data-b="${b.key}">${esc(b.label)}</button>`).join('')}</div>
       <input type="search" id="dzQ" placeholder="이 묶음에서 찾기 (영어 · 한글)" autocomplete="off" style="margin-top:8px">
       <div id="dzParts"></div>
       <div class="row" style="margin-top:14px">
         <button class="btn primary" type="button" id="dzSave2">저장</button>
-        <button class="btn" type="button" id="dzGen">저장하고 생성 탭에서 그리기 ▶</button>
+        <button class="btn" type="button" id="dzGen">${K.goLb}</button>
       </div>
     </div>
     <div class="dz-bar">
@@ -214,7 +268,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
   // ------------------------------------------------ 미리보기
   const styleNow = () => (artState().src === 'preset' ? 'preset' : 'naia');
   const paintSpec = () => {
-    const spec = ctx.designSpec(styleNow(), S.designRes || 'standard');
+    const spec = ctx.designSpec(styleNow(), S.designRes || 'standard', kind);
     const n = styleNow() === 'naia' && artText() ? A.parseArtistPieces(artText()).filter((p) => p.artists).reduce((s, p) => s + p.artists.length, 0) : 0;
     $('#dzSpec', el).textContent = `${spec.label}${n ? ` + 작가 ${n}명` : ''} · ${spec.width}×${spec.height} · ${spec.cost}`;
   };
@@ -223,7 +277,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     const box = $('#dzArts', el);
     const src = artState().src;
     const token = ++artToken;
-    if (src === 'none') { box.innerHTML = '<p class="hint" style="margin:6px 0 0">NAIA 캐릭터 제작과 같이 작가 없이 그립니다.</p>'; return; }
+    if (src === 'none') { box.innerHTML = `<p class="hint" style="margin:6px 0 0">${isBg ? '작가 없이 그립니다.' : 'NAIA 캐릭터 제작과 같이 작가 없이 그립니다.'}</p>`; return; }
     let ix = null;
     try { ix = await artIndexes(); } catch { /* 이름만 */ }
     if (token !== artToken || el.hidden) return;
@@ -246,7 +300,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     let inner;
     if (c) inner = `<img src="${c.url}" alt="생성한 그림">`;
     else if (savedThumb) inner = `<img src="${savedThumb}" alt="저장된 썸네일"><span class="dz-tag">저장된 썸네일</span>`;
-    else inner = '<div class="dz-ph">▶ 생성을 누르면 여기에 그립니다<br><small>고른 그림이 이 캐릭터의 썸네일이 됩니다</small></div>';
+    else inner = `<div class="dz-ph">${K.stagePh}</div>`;
     if (generating) inner += `<div class="dz-busy"><div class="spinner"></div><div class="t">생성 중… ${secs()}초</div></div>`;
     stage.innerHTML = inner;
     const m = c ? c.url : savedThumb;
@@ -290,7 +344,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     paintStage();
     genTimer = setInterval(paintGo, 500);
     try {
-      const { blob, meta } = await ctx.generateDesign({ prompt, gender: st.gender, style: styleNow(), artists: styleNow() === 'naia' ? artText() : '',
+      const { blob, meta } = await ctx.generateDesign({ kind, prompt, gender: st.gender, style: styleNow(), artists: styleNow() === 'naia' ? artText() : '',
         res: S.designRes || 'standard', seed: seedLock ? lockedSeed : null });
       if (el.hidden) return; // 그사이 닫혔다(생성 기록에는 남아 있다)
       cands.unshift({ blob, url: URL.createObjectURL(blob), seed: meta.seed, prompt });
@@ -323,7 +377,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
         return `<span class="chip">${esc(ko || t)}${ko ? ` <small style="color:var(--muted)">${esc(t)}</small>` : ''}<button type="button" data-unsel="${esc(t)}" aria-label="빼기">×</button></span>`;
       }).join('')}</div></div>`;
     }).join('');
-    $('#dzSel', el).innerHTML = rows || '<p class="hint" style="margin:0">아래에서 고르면 묶음별로 여기에 쌓입니다</p>';
+    $('#dzSel', el).innerHTML = rows || `<p class="hint" style="margin:0">${K.emptyHint}</p>`;
     $$('[data-unsel]', el).forEach((b) => b.addEventListener('click', () => {
       st.sel = st.sel.filter((t) => t !== b.dataset.unsel);
       dirty = true;
@@ -364,6 +418,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
   };
 
   const partVisible = (p) => (!p.adult || adult()) && (!p.gender || p.gender === 'any' || (p.gender === 'male' && st.gender === 'boy'));
+  const tagVisible = (t) => t[2] !== 1 || adult(); // 장면 태그의 민감 표시(NAIA 가 흐리게 하는 것)
   const match = (t) => {
     if (!q) return true;
     const s = q.toLowerCase();
@@ -372,7 +427,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
 
   const fillPart = async (d, part) => {
     const box = $('.dz-content', d);
-    const tags = part.tags.filter(match);
+    const tags = part.tags.filter(tagVisible).filter(match);
     if (part.kind === 'palette') {
       box.innerHTML = `<div class="swatches">${tags.map((t) => `<button type="button" class="sw" data-tag="${esc(t[0])}" title="${esc(t[0])}"><i style="background:${esc(t[2] || '#888')}"></i><span>${esc(t[1] || t[0].replace(/ (hair|eyes|skin)$/, ''))}</span></button>`).join('')}</div>`;
     } else if (part.kind === 'slider' || !part.thumbs) {
@@ -380,7 +435,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     } else {
       box.innerHTML = '<div class="hint">썸네일을 받는 중…</div>';
       let thumbs = {};
-      try { thumbs = await loadThumbs(part.key); } catch { /* 그림 없이 이름만 보인다 */ }
+      try { thumbs = await (part.scene ? sceneThumbs(part.key) : loadThumbs(part.key)); } catch { /* 그림 없이 이름만 보인다 */ }
       box.innerHTML = `<div class="dz-grid">${tags.map((t) => `<button type="button" class="dt" data-tag="${esc(t[0])}" title="${esc(t[0])}">
         ${thumbs[t[0]] ? `<img alt="" loading="lazy" src="data:image/webp;base64,${thumbs[t[0]]}">` : '<span class="noimg">?</span>'}
         <span class="lb">${esc(t[1] || t[0])}</span><span class="en">${esc(t[0])}</span></button>`).join('')}</div>`;
@@ -392,7 +447,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
 
   const renderParts = () => {
     const block = data.blocks.find((b) => b.key === blockKey);
-    const parts = block.parts.filter(partVisible).filter((p) => !q || p.tags.some(match));
+    const parts = block.parts.filter(partVisible).filter((p) => !q || p.tags.some((t) => tagVisible(t) && match(t)));
     $('#dzParts', el).innerHTML = parts.map((p) => `<details class="dz-part" data-part="${p.key}" ${q || openParts.has(p.key) ? 'open' : ''}>
       <summary>${esc(p.label)} <small>${p.tags.length}${p.kind === 'palette' || p.kind === 'slider' ? ' · 하나만' : ''}</small><small class="cnt"></small></summary>
       <div class="dz-content"></div></details>`).join('') || '<div class="empty">맞는 항목이 없습니다</div>';
@@ -413,13 +468,16 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     const promptText = buildPrompt(st, data);
     if (!st.sel.length && !st.extra.trim()) { ctx.toast('고른 태그가 없습니다', true); return null; }
     let i = slotIndex;
-    if (i !== null && S.characters[i]) {
-      Object.assign(S.characters[i], { name: st.name, prompt: promptText });
+    if (i !== null && list[i]) {
+      Object.assign(list[i], { name: st.name, prompt: promptText });
+    } else if (isBg) {
+      list.unshift({ id: ctx.uid(), name: st.name, prompt: promptText, time: Date.now() });
+      i = 0;
     } else {
-      S.characters.unshift({ id: ctx.uid(), name: st.name, prompt: promptText, uc: '', enabled: true, designed: true });
+      list.unshift({ id: ctx.uid(), name: st.name, prompt: promptText, uc: '', enabled: true, designed: true });
       i = 0;
     }
-    const target = S.characters[i];
+    const target = list[i];
     if (!target.id) target.id = ctx.uid();
     ctx.save();
     const c = cands[picked];
@@ -427,7 +485,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
       try { await setOwnThumb(target.id, await shrinkForThumb(c.blob, 512)); } catch (e) { console.warn('썸네일 저장 실패', e); }
     }
     dirty = false;
-    ctx.toast(`캐릭터 '${st.name || '이름 없음'}' 을 저장했습니다${c ? ' (썸네일 포함)' : ''}`);
+    ctx.toast(`${K.noun} '${st.name || '이름 없음'}' 을 저장했습니다${c ? ' (썸네일 포함)' : ''}`);
     return i;
   };
 
@@ -447,8 +505,12 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     if (generating) { ctx.toast('생성이 끝난 뒤 저장하세요', true); return; }
     const i = await save();
     if (i === null) return;
-    if (!S.useCharacters) S.useCharacters = true;
-    S.characters[i].enabled = true;
+    if (isBg) {
+      S.gen.bg = list[i].id;
+    } else {
+      if (!S.useCharacters) S.useCharacters = true;
+      S.characters[i].enabled = true;
+    }
     ctx.save();
     ctx.closeModal();
     onDone(i);
@@ -466,6 +528,8 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     $$('[data-res]', el).forEach((x) => x.classList.toggle('on', x === b));
     paintSpec();
   }));
+  const land = $('#dzLand', el);
+  if (land) land.addEventListener('click', () => { S.bgLandscape = !S.bgLandscape; ctx.save(); land.classList.toggle('on', !!S.bgLandscape); paintSpec(); });
   $('#dzArt', el).addEventListener('change', (e) => {
     artState().src = e.target.value;
     S.designStyle = styleNow();
@@ -499,7 +563,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
   $('#dzNeg', el).addEventListener('input', (e) => { st.neg = e.target.value; dirty = true; refreshOut(); });
   $$('[data-b]', el).forEach((b) => b.addEventListener('click', () => {
     blockKey = b.dataset.b;
-    S.designerBlock = blockKey;
+    S[K.blockKey] = blockKey;
     ctx.save();
     $$('[data-b]', el).forEach((x) => x.classList.toggle('on', x === b));
     openParts.clear();

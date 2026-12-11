@@ -1,19 +1,19 @@
 import * as db from './db.js';
 import { Pool } from './pool.js';
-import { PE_OPTIONS, refineRow, assemble, splitList, expandWildcards, cleanPrompt } from './prompt.js';
+import { PE_OPTIONS, refineRow, assemble, splitList, splitPromptKeepGroups, expandWildcards, cleanPrompt, POS_COLS, posSpread } from './prompt.js';
 import {
   MODELS, SAMPLERS, SCHEDULERS, normalizeModelKey, isV5, effectiveParams, costHint, buildPayload,
   generateImage, fetchSubscription, randomSeed,
 } from './nai.js';
 import { initStyle, renderStyle } from './style.js';
-import { initDesigner, openDesigner } from './designer.js';
-import { initCharThumbs, fillSlotThumb, fillResultThumbs, openCharThumb, removeOwnThumb } from './charthumbs.js';
+import { initDesigner, openDesigner, openBgDesigner } from './designer.js';
+import { initCharThumbs, fillSlotThumb, fillResultThumbs, openCharThumb, removeOwnThumb, ownUrl } from './charthumbs.js';
 import {
   initComposer, openComposer, renderComposeCard, composeBody, rerollCompose, loadScene, compose, hasRandom,
-  isEmpty as composeEmpty,
+  isEmpty as composeEmpty, sceneNow,
 } from './composer.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const STATE_KEY = 'rs.state.v1';
 const TOKEN_KEY = 'rs.token';
 const POOL_KEY = 'poolBlob';
@@ -380,10 +380,35 @@ function normalizeTag(t) {
 // ---------------------------------------------------------------- 랜덤 · 생성
 function isCompose() { return S.gen.mode === 'compose'; }
 
-/** 지금 생성에 쓸 본문. 직접 조합이면 조합에서, 아니면 랜덤(또는 직접 적은) 본문. */
+/** 생성 탭에서 고정한 저장된 배경(없으면 null). */
+function activeBg() {
+  const id = S.gen.bg;
+  return id ? (S.backgrounds || []).find((b) => b.id === id) || null : null;
+}
+
+/** 랜덤 본문에서 배경 분류(장소 · 하늘 · 날씨 · 시간 · 행사 등, NAIA 장면 슬롯 '배경') 태그를 뺀다. */
+function stripLoc(body) {
+  const sc = sceneNow();
+  if (!sc) return body;
+  return splitPromptKeepGroups(body).filter((t) => {
+    const e = sc.byTag.get(normalizeTag(t));
+    return !(e && e.cat.key === 'loc');
+  }).join(', ');
+}
+
+/** 배경을 고정했으면 선행 · 후행 프롬프트의 배경 태그(simple background 등)도 뺀 프리셋. */
+function presetForGen() {
+  const p = preset();
+  if (!activeBg()) return p;
+  return { ...p, prefix: stripLoc(p.prefix || ''), postfix: stripLoc(p.postfix || '') };
+}
+
+/** 지금 생성에 쓸 본문. 직접 조합이면 조합에서, 아니면 랜덤(또는 직접 적은) 본문. 배경을 고정했으면 그 배경으로 바꾼다. */
 function bodyNow() {
-  if (isCompose()) return { body: composeBody(), source: [] };
-  return { body: S.current.body, source: S.current.source || [] };
+  const bg = activeBg();
+  if (isCompose()) return { body: [composeBody(bg ? ['loc'] : []), bg?.prompt].filter(Boolean).join(', '), source: [] };
+  const body = S.current.body || '';
+  return { body: bg ? [stripLoc(body), bg.prompt].filter(Boolean).join(', ') : body, source: S.current.source || [] };
 }
 
 /** 🎲 버튼: 랜덤이면 풀에서 하나, 직접 조합이면 🎲 분류를 다시 뽑는다. */
@@ -467,10 +492,11 @@ async function generateOnce() {
     return { ok: false, fatal: true };
   }
   const p = preset();
-  if (isCompose()) await loadScene().catch(() => {}); // 🎲 분류가 '전체에서 하나'를 뽑으려면 목록이 있어야 한다
+  // 🎲 분류가 '전체에서 하나'를 뽑을 때와 배경 태그를 뺄 때 장면 목록이 있어야 한다
+  if (isCompose() || activeBg()) await loadScene().catch(() => {});
   const { body, source } = bodyNow();
-  const built = assemble({ preset: p, body, source, characters: S.characters,
-    useCharacters: S.useCharacters, wildcards: S.wildcards, expand: true });
+  const built = assemble({ preset: presetForGen(), body, source, characters: S.characters,
+    useCharacters: S.useCharacters, wildcards: S.wildcards, expand: true, positions: !!S.charPos });
   if (!built.prompt.trim()) {
     toast(isCompose() ? '프롬프트가 비어 있습니다. 조합 편집에서 태그를 고르세요' : '프롬프트가 비어 있습니다. 랜덤을 누르거나 본문을 적어주세요', true);
     return { ok: false, fatal: true };
@@ -489,6 +515,7 @@ async function generateOnce() {
       model: normalizeModelKey(p.model), width: sent.width, height: sent.height, seed, steps: sent.steps,
       cfg: sent.scale, rescale: sent.cfg_rescale, sampler: sent.sampler, scheduler: sent.noise_schedule,
       body, source, preset: p.name, mock: !!S.gen.mock, ...(isCompose() ? { compose: true } : {}),
+      ...(activeBg() ? { bg: activeBg().name || '배경' } : {}),
     };
     S.gen.seed = seed;
     S.last = { seed, width: sent.width, height: sent.height, model: meta.model };
@@ -515,11 +542,15 @@ const DESIGN_TEMPLATE = '{count}, -1::artist collaboration ::, {pose}, year 2024
   + 'high complexity, -0.25::low complexity, detailed background, sepia, muted color ::, '
   + '0.15::ultra complexity ::, no text, transparent background';
 const DESIGN_POSE = 'standing, full body';
+// 배경 시험 생성: 같은 V5 틀에서 사람을 빼고 풍경만.
+const BG_TEMPLATE = 'no humans, scenery, {bg}, year 2024, masterpiece, very aesthetic, high complexity, '
+  + '-0.25::low complexity, sepia, muted color ::, 0.15::ultra complexity ::, no text';
 export const DESIGN_RES = { standard: [832, 1216], high: [1024, 1536], ultra: [1152, 1728] };
 const COUNT_TAG = { girl: '1girl', boy: '1boy', other: '1other' };
 
-function designSpec(style, res) {
-  const [width, height] = DESIGN_RES[res] || DESIGN_RES.standard;
+function designSpec(style, res, kind = 'char') {
+  let [width, height] = DESIGN_RES[res] || DESIGN_RES.standard;
+  if (kind === 'bg' && S.bgLandscape) [width, height] = [height, width];
   if (style === 'preset') {
     const p = preset();
     const e = effectiveParams({ model: normalizeModelKey(p.model), steps: Number(p.steps) || 28, cfg: Number(p.cfg),
@@ -528,18 +559,28 @@ function designSpec(style, res) {
   }
   const e = effectiveParams({ model: 'NAID5FM', steps: 28, cfg: 5, rescale: 0, sampler: 'k_euler_ancestral', scheduler: 'karras',
     varPlus: false, width, height });
-  return { ...e, label: 'V5 Full Medium · NAIA 캐릭터 제작 틀', cost: width * height > 1048576 ? 'Anlas 소모(큰 해상도)' : costHint(e).text };
+  return { ...e, label: `V5 Full Medium · ${kind === 'bg' ? '배경 틀' : 'NAIA 캐릭터 제작 틀'}`, cost: width * height > 1048576 ? 'Anlas 소모(큰 해상도)' : costHint(e).text };
 }
 
-async function generateDesign({ prompt: charPrompt, gender = 'girl', style = 'naia', artists = '', res = 'standard', seed = null }) {
+async function generateDesign({ kind = 'char', prompt: charPrompt, gender = 'girl', style = 'naia', artists = '', res = 'standard', seed = null }) {
+  const isBg = kind === 'bg';
   const token = getToken();
   if (!token && !S.gen.mock) throw new Error('설정에서 NovelAI 영구 토큰을 먼저 넣어주세요');
   if (busy) throw new Error('지금 다른 그림을 생성 중입니다');
-  const spec = designSpec(style, res);
+  const spec = designSpec(style, res, kind);
   const count = COUNT_TAG[gender] || '1girl';
   let built;
-  let presetName = '캐릭터 디자인';
-  if (style === 'preset') {
+  let presetName = isBg ? '배경 디자인' : '캐릭터 디자인';
+  if (isBg && style === 'preset') {
+    const p = preset();
+    presetName = `배경 디자인 · ${p.name}`;
+    built = assemble({ preset: p, body: `no humans, scenery, ${charPrompt}`, source: [], characters: [], useCharacters: false,
+      wildcards: S.wildcards, expand: true });
+  } else if (isBg) {
+    const art = cleanPrompt(expandWildcards(artists || '', S.wildcards || {}));
+    if (art) presetName = '배경 디자인 · 작가 지정';
+    built = { prompt: [art, BG_TEMPLATE.replace('{bg}', charPrompt)].filter(Boolean).join(', '), negative: '', characters: [] };
+  } else if (style === 'preset') {
     const p = preset();
     presetName = `캐릭터 디자인 · ${p.name}`;
     const v3 = MODELS[spec.model].profile === 'v3'; // V3 는 캐릭터 칸이 없어 본문에 넣는다
@@ -563,7 +604,7 @@ async function generateDesign({ prompt: charPrompt, gender = 'girl', style = 'na
       time: Date.now(), prompt: built.prompt, negative: sent.negative_prompt, characters: built.characters,
       model: spec.model, width: sent.width, height: sent.height, seed: useSeed, steps: sent.steps,
       cfg: sent.scale, rescale: sent.cfg_rescale, sampler: sent.sampler, scheduler: sent.noise_schedule,
-      body: '', source: [], preset: presetName, design: true, mock: !!S.gen.mock,
+      body: isBg ? charPrompt : '', source: [], preset: presetName, design: true, ...(isBg ? { bgDesign: true } : {}), mock: !!S.gen.mock,
     };
     bumpStats();
     save();
@@ -746,6 +787,7 @@ function renderGenerate() {
     <div class="stage" id="stage"></div>
     <div class="meta-line" id="genMeta"></div>
     <div class="card" id="promptCard"></div>
+    <div class="card" id="bgCard"></div>
     <div class="card" id="charCard"></div>
     <details class="card" id="previewCard">
       <summary>최종 프롬프트 미리보기</summary>
@@ -756,6 +798,7 @@ function renderGenerate() {
   renderStage();
   renderGenMeta();
   updatePromptCard();
+  renderBgCard();
   renderCharCard();
   renderActionBar();
   $('#previewCard').addEventListener('toggle', updatePreview);
@@ -817,6 +860,7 @@ function bindModeSeg(card) {
     save();
     if (isCompose()) loadScene().catch(() => {});
     updatePromptCard();
+    renderBgCard();
     renderActionBar();
   }));
 }
@@ -937,10 +981,135 @@ function poolCountText() {
   return `${fmt(filtered.length)} / ${fmt(pool.count)}`;
 }
 
+// ---------------------------------------------------------------- 저장된 배경
+function fillBgThumbs(root) {
+  $$('[data-bgthumb]', root).forEach(async (el) => {
+    const url = await ownUrl(el.dataset.bgthumb).catch(() => null);
+    if (url) $('img', el).src = url; else el.classList.add('noimg');
+  });
+}
+
+function bgRowHtml(b, extra = '') {
+  return `<div class="result-item bg-item"><span class="bgthumb" data-bgthumb="${esc(b.id)}"><img alt=""></span>
+    <div class="grow" style="min-width:0"><div class="name">${esc(b.name || '이름 없음')}</div><div class="sub bg-sub">${esc(b.prompt)}</div></div>${extra}</div>`;
+}
+
+function renderBgCard() {
+  const card = $('#bgCard');
+  if (!card) return;
+  const bg = activeBg();
+  const list = S.backgrounds || [];
+  card.innerHTML = `<div class="row between"><h2 style="margin:0">배경 ${bg ? '' : '<small>(본문 그대로)</small>'}</h2>
+      <button class="btn small" type="button" id="bgPick">${bg ? '바꾸기' : '고르기'}</button></div>
+    ${bg ? `${bgRowHtml(bg, '<button class="btn small" type="button" id="bgOff">빼기</button>')}
+      <p class="hint" style="margin:0">${isCompose() ? "조합의 '배경' 분류 대신 이 배경을 넣습니다." : '랜덤 본문의 배경 태그(장소 · 하늘 · 날씨 · 시간)를 빼고 이 배경을 넣습니다.'} 선행 · 후행 프롬프트의 simple background 같은 배경 처리 태그도 뺍니다.</p>`
+    : `<p class="hint" style="margin:6px 0 0">${list.length ? `저장된 배경 ${list.length}개 · 고르면 본문의 배경을 그 배경으로 바꿉니다.` : '캐릭터 탭의 🏞️ 배경 디자인에서 배경을 만들어 고정할 수 있습니다.'}</p>`}`;
+  fillBgThumbs(card);
+  $('#bgPick', card).addEventListener('click', openBgPicker);
+  const off = $('#bgOff', card);
+  if (off) off.addEventListener('click', () => { S.gen.bg = null; save(); renderBgCard(); updatePreview(); });
+  if (bg && !sceneNow()) loadScene().then(updatePreview).catch(() => {});
+}
+
+function useBg(id) {
+  S.gen.bg = id;
+  save();
+  if (id) loadScene().then(updatePreview).catch(() => {});
+  if (currentTab === 'generate') { renderBgCard(); updatePreview(); }
+}
+
+function openBgPicker() {
+  const list = S.backgrounds || [];
+  openSheet(`
+    <h3>배경 고르기</h3>
+    <div>
+      <div class="result-item bg-item"><span class="bgthumb none">없음</span><div class="grow"><div class="name">고정 안 함</div>
+        <div class="sub">랜덤 본문 · 조합의 배경을 그대로 씁니다</div></div>
+        <button class="btn small ${S.gen.bg ? '' : 'primary'}" type="button" data-usebg="">${S.gen.bg ? '고르기' : '쓰는 중'}</button></div>
+      ${list.map((b) => bgRowHtml(b, `<button class="btn small ${S.gen.bg === b.id ? 'primary' : ''}" type="button" data-usebg="${esc(b.id)}">${S.gen.bg === b.id ? '쓰는 중' : '고르기'}</button>`)).join('')}
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary" type="button" id="bpNew">🏞️ 새 배경 디자인</button>
+      <button class="btn" type="button" id="bpClose">닫기</button></div>`, (sheet) => {
+    fillBgThumbs(sheet);
+    $$('[data-usebg]', sheet).forEach((b) => b.addEventListener('click', () => { closeModal(); useBg(b.dataset.usebg || null); }));
+    $('#bpNew', sheet).addEventListener('click', () => {
+      openBgDesigner(null, (i) => useBg(S.backgrounds[i].id));
+    });
+    $('#bpClose', sheet).addEventListener('click', () => closeModal());
+  });
+}
+
+function renderBgList() {
+  const box = $('#bgList');
+  if (!box) return;
+  const list = S.backgrounds || [];
+  $('#bgCount').textContent = list.length ? `${list.length}개` : '';
+  box.innerHTML = list.map((b, i) => bgRowHtml(b, `<div class="col" style="gap:6px">
+      <button class="btn small ${S.gen.bg === b.id ? 'primary' : ''}" type="button" data-bguse="${i}">${S.gen.bg === b.id ? '쓰는 중' : '쓰기'}</button>
+      <div class="row" style="gap:6px"><button class="btn small" type="button" data-bgedit="${i}" aria-label="디자인으로 편집">🎨</button>
+      <button class="btn small danger" type="button" data-bgdel="${i}" aria-label="삭제">✕</button></div></div>`)).join('')
+    || '<div class="hint" style="margin:0">🏞️ 새 배경 디자인으로 만든 배경이 여기에 모입니다.</div>';
+  fillBgThumbs(box);
+  $$('[data-bguse]', box).forEach((b) => b.addEventListener('click', () => {
+    const x = list[Number(b.dataset.bguse)];
+    useBg(S.gen.bg === x.id ? null : x.id);
+    renderBgList();
+  }));
+  $$('[data-bgedit]', box).forEach((b) => b.addEventListener('click', () => {
+    openBgDesigner(Number(b.dataset.bgedit), () => { if (currentTab === 'character') renderBgList(); });
+  }));
+  $$('[data-bgdel]', box).forEach((b) => b.addEventListener('click', () => {
+    const x = list[Number(b.dataset.bgdel)];
+    if (!confirm(`'${x.name || '이름 없음'}' 배경을 지울까요?`)) return;
+    removeOwnThumb(x.id);
+    S.backgrounds = list.filter((y) => y !== x);
+    if (S.gen.bg === x.id) S.gen.bg = null;
+    save();
+    renderBgList();
+  }));
+}
+
+// 캐릭터 위치: NovelAI 웹의 'AI 선택' 을 끄면 캐릭터마다 5×5 칸 중 하나에 놓는다.
+const POS_COLORS = ['#ff9f43', '#54a0ff', '#1dd1a1', '#ff6b9d', '#c48bff', '#feca57'];
+let posActive = 0;
+
+/** 실제로 생성에 들어가는 캐릭터(켜짐 · 프롬프트 있음 · 앞의 6명). */
+function sentChars() {
+  return S.useCharacters ? S.characters.filter((c) => c.enabled && String(c.prompt || '').trim()).slice(0, 6) : [];
+}
+
+function spreadPositions(list, all = false) {
+  const spots = posSpread(list.length);
+  list.forEach((c, i) => { if (all || !c.pos) c.pos = spots[i]; });
+}
+
+function posBoardHtml(list) {
+  const [w, h] = resolveResolutionPreview();
+  const width = w <= h ? Math.round(230 * w / h) : 300;
+  const cells = [];
+  for (let r = 1; r <= 5; r++) {
+    for (const col of POS_COLS) {
+      const key = `${col}${r}`;
+      const here = list.map((c, i) => [c, i]).filter(([c]) => (c.pos || 'C3') === key);
+      cells.push(`<button type="button" class="pos-cell" data-pos="${key}" aria-label="${key}">
+        ${here.length ? here.map(([, i]) => `<b style="background:${POS_COLORS[i]}">${i + 1}</b>`).join('') : `<i>${key}</i>`}</button>`);
+    }
+  }
+  return `<div class="pos-board" style="width:${width}px;aspect-ratio:${w}/${h}">${cells.join('')}</div>
+    <div class="chipbox pos-chars">${list.map((c, i) => `<button type="button" class="toggle small ${i === posActive ? 'on' : ''}" data-pa="${i}">
+      <b class="dot" style="background:${POS_COLORS[i]}">${i + 1}</b> ${esc(charLabel(c))} <small>${esc(c.pos || 'C3')}</small></button>`).join('')}</div>
+    <div class="row" style="gap:6px;margin-top:6px"><span class="hint grow" style="margin:0">캐릭터를 고르고 칸을 누르세요 (${w}×${h} 기준)</span>
+      <button class="btn small" type="button" id="posSpread">나란히</button></div>`;
+}
+
 function renderCharCard() {
   const card = $('#charCard');
   if (!card) return;
   const enabled = S.characters.filter((c) => c.enabled);
+  const list = sentChars();
+  if (posActive >= list.length) posActive = 0;
+  const v3 = MODELS[normalizeModelKey(preset().model)].profile === 'v3';
   card.innerHTML = `
     <div class="row between"><h2 style="margin:0">캐릭터 ${S.useCharacters ? '' : '<small>(꺼짐)</small>'}</h2>
       <button class="btn small" type="button" id="gotoChars">편집</button></div>
@@ -948,15 +1117,39 @@ function renderCharCard() {
       ${S.characters.length ? S.characters.map((c, i) => `<button type="button" class="toggle ${c.enabled ? 'on' : ''}" data-ci="${i}">${esc(charLabel(c))}</button>`).join('')
         : '<span class="hint">캐릭터 탭에서 고정할 캐릭터를 추가하세요</span>'}
     </div>
-    ${enabled.length > 6 ? '<p class="hint" style="color:var(--warn)">켜진 캐릭터가 6명을 넘어 앞의 6명만 들어갑니다</p>' : ''}`;
+    ${enabled.length > 6 ? '<p class="hint" style="color:var(--warn)">켜진 캐릭터가 6명을 넘어 앞의 6명만 들어갑니다</p>' : ''}
+    ${list.length && !v3 ? `<div class="row pos-mode" style="margin-top:10px"><span class="hint" style="margin:0">위치</span>
+      <button type="button" class="toggle small ${S.charPos ? '' : 'on'}" data-pm="ai">AI 선택</button>
+      <button type="button" class="toggle small ${S.charPos ? 'on' : ''}" data-pm="custom">직접 배치</button></div>
+      ${S.charPos ? posBoardHtml(list) : ''}` : ''}`;
   $('#gotoChars').addEventListener('click', () => switchTab('character'));
   $$('[data-ci]', card).forEach((b) => b.addEventListener('click', () => {
     const c = S.characters[Number(b.dataset.ci)];
     c.enabled = !c.enabled;
+    if (c.enabled && S.charPos && !c.pos) spreadPositions(sentChars());
     save();
     renderCharCard();
     updatePreview();
   }));
+  $$('[data-pm]', card).forEach((b) => b.addEventListener('click', () => {
+    S.charPos = b.dataset.pm === 'custom';
+    if (S.charPos) spreadPositions(list);
+    save();
+    renderCharCard();
+    updatePreview();
+  }));
+  $$('[data-pa]', card).forEach((b) => b.addEventListener('click', () => { posActive = Number(b.dataset.pa); renderCharCard(); }));
+  $$('[data-pos]', card).forEach((b) => b.addEventListener('click', () => {
+    const c = list[posActive];
+    if (!c) return;
+    c.pos = b.dataset.pos;
+    posActive = (posActive + 1) % list.length; // 다음 캐릭터를 바로 놓을 수 있게
+    save();
+    renderCharCard();
+    updatePreview();
+  }));
+  const sp = $('#posSpread', card);
+  if (sp) sp.addEventListener('click', () => { spreadPositions(list, true); save(); renderCharCard(); updatePreview(); });
 }
 
 function charLabel(c) {
@@ -968,8 +1161,8 @@ function charLabel(c) {
 
 function buildPreview() {
   const { body, source } = bodyNow();
-  return assemble({ preset: preset(), body, source, characters: S.characters,
-    useCharacters: S.useCharacters, wildcards: S.wildcards, expand: false });
+  return assemble({ preset: presetForGen(), body, source, characters: S.characters,
+    useCharacters: S.useCharacters, wildcards: S.wildcards, expand: false, positions: !!S.charPos });
 }
 
 function updatePreview() {
@@ -978,7 +1171,7 @@ function updatePreview() {
   const b = buildPreview();
   const p = currentParams();
   const lines = [`[프롬프트]\n${b.prompt}`];
-  b.characters.forEach((c, i) => lines.push(`[캐릭터 ${i + 1}]\n${c.prompt}${c.uc ? `\n  UC: ${c.uc}` : ''}`));
+  b.characters.forEach((c, i) => lines.push(`[캐릭터 ${i + 1}${c.pos ? ` · 위치 ${c.pos}` : ''}]\n${c.prompt}${c.uc ? `\n  UC: ${c.uc}` : ''}`));
   lines.push(`[네거티브]\n${MODELS[normalizeModelKey(p.model)].noNegative ? '(이 모델은 네거티브를 쓰지 않습니다)' : b.negative}`);
   lines.push(`[설정] ${p.model} · ${p.steps}스텝 · CFG ${p.cfg} · rescale ${p.rescale} · ${p.sampler} · ${p.scheduler}`);
   el.textContent = lines.join('\n\n');
@@ -1302,6 +1495,11 @@ function renderCharacter() {
     <div class="card designed-card"><h2>내가 디자인한 캐릭터 <small id="designedCount"></small></h2>
       <div id="designedSlots" class="stack"></div>
     </div>
+    <div class="card"><h2>배경 디자인 <small id="bgCount"></small></h2>
+      <p class="hint" style="margin-top:0">장소 · 하늘 · 사물 · 빛을 썸네일로 골라 배경을 만들고, 생성 탭에서 고정합니다 (NAIA 장면 태그).</p>
+      <button class="btn primary" type="button" id="newBg" style="width:100%;margin-top:8px">🏞️ 새 배경 디자인</button>
+      <div id="bgList" style="margin-top:8px"></div>
+    </div>
     <div class="card"><h2>캐릭터 찾기 <small>${pool ? `${fmt(pool.characters.length)}명` : '풀 필요'}</small></h2>
       <input type="search" id="charSearch" placeholder="이름 (영어 일부 또는 한글)" autocomplete="off">
       <div id="charResults"></div>
@@ -1311,6 +1509,8 @@ function renderCharacter() {
     <div class="row"><button class="btn" type="button" id="addSlot">빈 슬롯 추가</button></div>`;
   $('#useChars').addEventListener('change', (e) => { S.useCharacters = e.target.checked; save(); });
   $('#newDesign').addEventListener('click', () => openDesigner(null, () => renderCharacter()));
+  $('#newBg').addEventListener('click', () => openBgDesigner(null, () => { if (currentTab === 'character') renderBgList(); }));
+  renderBgList();
   let timer = null;
   $('#charSearch').addEventListener('input', (e) => {
     clearTimeout(timer);
@@ -1799,4 +1999,4 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 
 switchTab('generate');
 refreshUsage(true);
-loadPoolFromDb().then(() => applyBundle()).then(() => { if (isCompose()) loadScene().catch(() => {}); });
+loadPoolFromDb().then(() => applyBundle()).then(() => { if (isCompose() || activeBg()) loadScene().catch(() => {}); });

@@ -91,8 +91,12 @@ export function buildPayload({ prompt, negative, characters = [], model, width, 
       v4_negative_prompt: { caption: { base_caption: neg, char_captions: [] }, legacy_uc: false },
       v4_prompt: { caption: { base_caption: prompt, char_captions: [] }, use_coords: false, use_order: true },
     });
+    // 모든 캐릭터에 자리가 있을 때만 use_coords 를 켠다(NAIA 와 같음). 아니면 NAI 가 알아서 놓는다.
+    const coords = characters.length > 0 && characters.every((c) => c.center);
+    p.use_coords = coords;
+    p.v4_prompt.use_coords = coords;
     for (const c of characters) {
-      const centers = [{ x: 0.5, y: 0.5 }];
+      const centers = [coords ? { x: c.center.x, y: c.center.y } : { x: 0.5, y: 0.5 }];
       p.v4_prompt.caption.char_captions.push({ char_caption: c.prompt, centers });
       p.v4_negative_prompt.caption.char_captions.push({ char_caption: spec.noNegative ? '' : (c.uc || ''), centers });
     }

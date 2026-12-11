@@ -159,13 +159,30 @@ export function joinParts(parts) {
 }
 
 /** 최종 프롬프트 조립: [원본 고유명사] + 선행 + 본문 + 후행, 와일드카드 전개. */
-export function assemble({ preset, body, source = [], characters = [], useCharacters, wildcards = {}, expand = true }) {
+// ---------------------------------------------------------------- 캐릭터 위치 (NAI V4+ char_captions[].centers)
+// NovelAI 웹과 NAIA 처럼 5×5 칸: 열 A~E = x 0.1~0.9 (왼쪽→오른쪽), 행 1~5 = y 0.1~0.9 (위→아래).
+export const POS_COLS = ['A', 'B', 'C', 'D', 'E'];
+export function posCenter(pos) {
+  const raw = String(pos || 'C3').toUpperCase();
+  const f = (i) => (!Number.isInteger(i) || i < 0 || i > 4 ? 0.5 : Math.round((0.1 + i * 0.2) * 10) / 10);
+  return { x: f(POS_COLS.indexOf(raw[0])), y: f(Number(raw[1]) - 1) };
+}
+/** n 명을 가운데 줄에 고르게 놓는 자리. */
+export function posSpread(n) {
+  const rows = { 1: ['C3'], 2: ['B3', 'D3'], 3: ['A3', 'C3', 'E3'], 4: ['A3', 'B3', 'D3', 'E3'], 5: ['A3', 'B3', 'C3', 'D3', 'E3'],
+    6: ['A2', 'C2', 'E2', 'A4', 'C4', 'E4'] };
+  return rows[Math.max(1, Math.min(6, n))];
+}
+
+/** positions 가 true 면 캐릭터마다 pos(A1~E5)를 centers 로 싣는다(NAI 'AI 선택' 끔). */
+export function assemble({ preset, body, source = [], characters = [], useCharacters, wildcards = {}, expand = true, positions = false }) {
   const wc = expand ? (wildcards || {}) : {};
   const prompt = expandWildcards(joinParts([source.join(', '), preset.prefix, body, preset.postfix]), wc);
   const negative = expandWildcards(cleanPrompt(preset.negative), wc);
   let chars = useCharacters
     ? characters.filter((c) => c.enabled && String(c.prompt || '').trim()).slice(0, 6)
-      .map((c) => ({ prompt: expandWildcards(cleanPrompt(c.prompt), wc), uc: expandWildcards(cleanPrompt(c.uc), wc) }))
+      .map((c) => ({ prompt: expandWildcards(cleanPrompt(c.prompt), wc), uc: expandWildcards(cleanPrompt(c.uc), wc),
+        ...(positions ? { pos: c.pos || 'C3', center: posCenter(c.pos) } : {}) }))
     : [];
   if (preset.closedEyesSync !== false) chars = syncClosedEyes(body, chars);
   return { prompt: cleanPrompt(prompt), negative, characters: chars };

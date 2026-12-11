@@ -51,6 +51,11 @@ export function loadScene() {
   return scenePromise;
 }
 
+/** 이미 받은 장면 목록(없으면 null). */
+export function sceneNow() { return scene; }
+
+export function sceneThumbs(axis) { return loadThumbs(axis); }
+
 function loadThumbs(axis) {
   if (!thumbCache.has(axis)) {
     const p = fetch(`data/scene/thumbs/${axis}.json${vq()}`).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
@@ -106,13 +111,13 @@ function catTags(cat, c) {
   return [pick];
 }
 
-/** 지금 조합의 본문 프롬프트. 🎲 분류는 마지막으로 뽑은 값을 쓴다. */
-export function composeBody() {
+/** 지금 조합의 본문 프롬프트. 🎲 분류는 마지막으로 뽑은 값을 쓴다. skip = 뺄 분류(저장된 배경을 쓸 때 'loc'). */
+export function composeBody(skip = []) {
   const c = compose();
   const parts = [countText(c)];
   const cats = scene ? scene.cats : [];
-  for (const cat of cats) if (catVisible(cat)) parts.push(catTags(cat, c).join(', '));
-  if (!scene) for (const [k, tags] of Object.entries(c.sel)) if (!c.rand[k]) parts.push(tags.join(', '));
+  for (const cat of cats) if (catVisible(cat) && !skip.includes(cat.key)) parts.push(catTags(cat, c).join(', '));
+  if (!scene) for (const [k, tags] of Object.entries(c.sel)) if (!c.rand[k] && !skip.includes(k)) parts.push(tags.join(', '));
   parts.push(c.extra.trim().replace(/,\s*$/, ''));
   return parts.filter(Boolean).join(', ');
 }
