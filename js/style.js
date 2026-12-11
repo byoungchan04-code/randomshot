@@ -4,6 +4,30 @@ import * as A from './artists.js';
 const PAGE = 9; // 3×3 한 쪽
 const DEFAULT_W = 0.5;
 
+// 빠른 테스트: [작가 앞] + 지금 조합의 작가 + [작가 뒤], 고정 네거티브. 사용자가 정한 기본값(2026-12-12).
+const TEST_DEFAULT = {
+  before: '1girl,solo,::full body,outdoors::,wide shot::,',
+  after: '::year 2025, year 2026 ::, \n::masterpiece, best quality, amazing quality, very aesthetic, best illustration, newest ::,\n\n'
+    + '-2::artist collaboration ::, -2::multiple views ::, -0.2::low complexity::,-3::painterly::,-0.8::flat color::,',
+  negative: 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, '
+    + 'chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page, '
+    + 'bad hands, bad anatomy, sepia, white haze, unfinished, widescreen, upscale, sequence, sketch, mismatched pupils, watermark, '
+    + 'text-only page, reference, username, signature, variant set, large variant set, toon (style), oekaki, dated, old, '
+    + '1990s (style), mutation, distorted, disfigured, distorted anatomy, anatomical structure error, asymmetrical face, '
+    + 'unnatural hair, bad eyes, bad proportions, bad limb, extra hands, bad hand structure, extra digits, fewer digits, bad legs, '
+    + 'extra legs, amputee, distorted composition, bad perspective, animation error, disorganized colors, vertical lines, '
+    + 'vertical banding, fewer details, incomplete, amateur, cheesy, unsatisfactory, inadequate, deficient, subpar, poor, '
+    + 'bad illustration, bad portrait, realistic, muted color, artist collaboration, official art, official style, ai-generated, '
+    + 'ai-assisted,sweat, colored inner hair',
+};
+const TEST_W = 832;
+const TEST_H = 1216;
+const TEST_MAX = 12;
+const testResults = []; // { blob, url, meta, arts: [{ name, w }] } 새것이 앞
+let testBusy = false;
+let testStart = 0;
+let testTimer = null;
+
 let ctx = null;
 let idx = null;
 let altIdx = null; // 다른 모델 견본 - 이 모델 견본에 없는 작가를 대신 보여 준다
@@ -181,6 +205,7 @@ function renderMix() {
         <input type="number" class="wnum" step="0.05" min="-5" max="5" value="${A.fmtWeight(a.w)}" data-wn="${i}">
       </div>`).join('') || '<div class="empty" style="padding:16px">아래에서 작가를 눌러 더하세요</div>'}</div>
     <div class="mono" id="mixText" style="margin-top:10px">${esc(A.mixToText(m.artists)) || '(비어 있음)'}</div>
+    ${testHtml()}
     <div class="row" style="margin-top:10px">
       <button class="btn primary" type="button" id="mixApply">프리셋에 적용</button>
       <button class="btn" type="button" id="mixGen">적용하고 생성 ▶</button>
@@ -222,6 +247,7 @@ function renderMix() {
     markGrid();
   }));
   $$('[data-open]', card).forEach((b) => b.addEventListener('click', () => openArtist(m.artists[Number(b.dataset.open)].name)));
+  bindTest(card);
   $('#mixApply', card).addEventListener('click', () => { applyToPreset(); });
   $('#mixGen', card).addEventListener('click', () => { if (applyToPreset()) ctx.generateNow(); });
   $('#mixReload', card).addEventListener('click', () => {
@@ -255,6 +281,215 @@ function applyToPreset() {
   ctx.save();
   ctx.toast(`프리셋 '${p.name}' 에 적용했습니다`);
   return true;
+}
+
+// ---------------------------------------------------------------- 빠른 테스트
+// 조합끼리 비교하려면 시드가 같아야 해서 시드 고정이 기본. 테스트 그림은 기본으로 생성 기록에 넣지 않는다.
+function testCfg() {
+  if (!S().styleTest || typeof S().styleTest !== 'object') S().styleTest = {};
+  const t = S().styleTest;
+  for (const k of ['before', 'after', 'negative']) if (typeof t[k] !== 'string') t[k] = TEST_DEFAULT[k];
+  if (typeof t.lock !== 'boolean') t.lock = true;
+  if (!(Number(t.seed) > 0)) t.seed = null;
+  if (typeof t.keep !== 'boolean') t.keep = false;
+  return t;
+}
+const newSeed = () => 1 + Math.floor(Math.random() * 4294967294);
+const onArtists = () => mix().artists.filter((a) => a.on !== false && a.name).map((a) => ({ name: a.name, w: a.w }));
+
+function testPrompt() {
+  const t = testCfg();
+  return [t.before, A.mixToText(mix().artists), t.after].join(', ');
+}
+
+/** 앞 테스트와 비교해 바뀐 작가 · 가중치. */
+function mixDiff(prev, cur) {
+  const out = [];
+  const pm = new Map(prev.map((a) => [a.name, a.w]));
+  const cm = new Map(cur.map((a) => [a.name, a.w]));
+  for (const a of cur) {
+    if (!pm.has(a.name)) out.push(`+${a.name} ${A.fmtWeight(a.w)}`);
+    else if (Math.abs(pm.get(a.name) - a.w) > 1e-9) out.push(`${a.name} ${A.fmtWeight(pm.get(a.name))}→${A.fmtWeight(a.w)}`);
+  }
+  for (const a of prev) if (!cm.has(a.name)) out.push(`−${a.name}`);
+  return out;
+}
+
+function testCaption(i) {
+  const r = testResults[i];
+  const prev = testResults[i + 1];
+  if (!prev) return `${r.arts.length}명`;
+  const d = mixDiff(prev.arts, r.arts);
+  if (!d.length) return prev.meta.seed === r.meta.seed ? '같은 조합 · 같은 시드' : '시드만 바뀜';
+  return d.length > 2 ? `${d.slice(0, 2).join(' · ')} 외 ${d.length - 2}` : d.join(' · ');
+}
+
+function testHtml() {
+  const t = testCfg();
+  return `<div class="st-test">
+      <div class="row between"><b>⚡ 빠른 테스트</b>
+        <div class="row" style="gap:6px;align-items:center">
+          <label class="dz-check"><input type="checkbox" id="stLock" ${t.lock ? 'checked' : ''}> 시드 고정</label>
+          <span class="kbd" id="stSeed"></span>
+          <button class="btn small" type="button" id="stNewSeed" aria-label="새 시드로 바꾸기">🎲</button>
+        </div></div>
+      <div class="st-strip" id="stStrip"></div>
+      <button class="btn primary" type="button" id="stGo" style="width:100%;margin-top:8px">⚡ 이 조합으로 바로 그려 보기</button>
+      <p class="hint" id="stSpec" style="margin:6px 0 0"></p>
+      <label class="dz-check" style="margin-top:6px"><input type="checkbox" id="stKeep" ${t.keep ? 'checked' : ''}> 생성 기록에도 남기기</label>
+      <details class="st-edit"><summary class="hint">테스트 프롬프트 · 네거티브 보기</summary>
+        <label class="field" style="margin-top:8px"><span>작가 앞</span><textarea id="stBefore" rows="2" spellcheck="false">${esc(t.before)}</textarea></label>
+        <label class="field" style="margin-top:8px"><span>작가 뒤</span><textarea id="stAfter" rows="4" spellcheck="false">${esc(t.after)}</textarea></label>
+        <label class="field" style="margin-top:8px"><span>네거티브</span><textarea id="stNeg" rows="4" spellcheck="false">${esc(t.negative)}</textarea></label>
+        <p class="hint" id="stNegNote" hidden style="color:var(--warn);margin:4px 0 0">지금 프리셋의 모델은 네거티브를 쓰지 않아 이 칸은 무시됩니다.</p>
+        <div class="row" style="margin-top:8px"><button class="btn small" type="button" id="stReset">기본값으로</button></div>
+      </details>
+    </div>`;
+}
+
+const testSecs = () => Math.floor((Date.now() - testStart) / 1000);
+
+/** 결과 줄은 결과가 바뀔 때만 다시 그린다(그리는 중에 누른 그림이 사라지지 않게). */
+function paintTestStrip() {
+  const strip = $('#stStrip');
+  if (!strip) return;
+  const busyTile = testBusy ? '<div class="st-tile busy"><span class="st-img"><span class="spinner"></span><span class="t"></span></span><span class="cap">그리는 중</span></div>' : '';
+  strip.innerHTML = busyTile + testResults.map((r, i) => `<button type="button" class="st-tile" data-st="${i}" aria-label="테스트 그림 ${testResults.length - i}">
+      <span class="st-img"><img src="${r.url}" alt=""><span class="no">#${testResults.length - i}</span></span>
+      <span class="cap">${esc(testCaption(i))}</span></button>`).join('')
+    || '<div class="hint" style="margin:0">같은 프롬프트 · 같은 시드로 조합만 바꿔 가며 비교합니다. 그림을 누르면 크게 보고 그 조합을 다시 불러올 수 있습니다.</div>';
+  $$('[data-st]', strip).forEach((b) => b.addEventListener('click', () => {
+    const r = testResults[Number(b.dataset.st)];
+    ctx.openViewer({ blob: r.blob, url: r.url, meta: r.meta });
+  }));
+  paintTestTick();
+}
+
+/** 0.5초마다: 버튼 글 · 시간 · 시드 · 모델 줄만 바꾼다. */
+function paintTestTick() {
+  const go = $('#stGo');
+  if (!go) return;
+  const t = testCfg();
+  const other = !testBusy && ctx.isBusy();
+  go.disabled = other;
+  go.classList.toggle('danger', testBusy);
+  go.classList.toggle('primary', !testBusy);
+  go.textContent = testBusy ? `■ 취소 · ${testSecs()}초` : other ? '다른 그림 생성 중…' : '⚡ 이 조합으로 바로 그려 보기';
+  const bt = $('#stStrip .st-tile.busy .t');
+  if (bt) bt.textContent = `${testSecs()}초`;
+  const seedEl = $('#stSeed');
+  seedEl.textContent = t.lock ? (t.seed || '첫 장에서 정함') : (testResults[0] ? `마지막 ${testResults[0].meta.seed}` : '매번 새로');
+  seedEl.classList.toggle('muted', !t.lock);
+  $('#stLock').checked = t.lock;
+  const spec = ctx.quickSpec(TEST_W, TEST_H);
+  $('#stSpec').textContent = `${spec.label} · ${spec.width}×${spec.height} · ${spec.cost}`;
+  $('#stNegNote').hidden = !spec.noNegative;
+}
+
+export function styleBusyChanged() {
+  if (ctx) paintTestTick();
+}
+
+async function runTest() {
+  if (testBusy) { ctx.cancelGen(); return; }
+  if (ctx.isBusy()) { ctx.toast('지금 다른 그림을 생성 중입니다', true); return; }
+  const arts = onArtists();
+  if (!arts.length) { ctx.toast('조합에 켜진 작가가 없습니다', true); return; }
+  const t = testCfg();
+  if (t.lock && !t.seed) { t.seed = newSeed(); ctx.save(); }
+  testBusy = true;
+  testStart = Date.now();
+  paintTestStrip();
+  testTimer = setInterval(paintTestTick, 500);
+  try {
+    const { blob, meta } = await ctx.generateQuick({ prompt: testPrompt(), negative: t.negative, seed: t.lock ? t.seed : null,
+      width: TEST_W, height: TEST_H, label: '그림체 테스트', history: t.keep,
+      extra: { styleTest: true, artists: A.mixToText(mix().artists), mixArtists: arts } });
+    testResults.unshift({ blob, url: URL.createObjectURL(blob), meta, arts });
+    while (testResults.length > TEST_MAX) URL.revokeObjectURL(testResults.pop().url);
+    if (ctx.tab() !== 'style') ctx.toast('그림체 테스트 그림이 나왔습니다 (그림체 탭)');
+  } catch (e) {
+    ctx.toast(e.message, !e.cancelled);
+  } finally {
+    testBusy = false;
+    clearInterval(testTimer);
+    paintTestStrip();
+  }
+}
+
+/** 기록 · 테스트 그림에서 '이 조합 · 시드 불러오기'. */
+export function restoreStyleTest(meta) {
+  let arts = Array.isArray(meta.mixArtists) ? meta.mixArtists : [];
+  if (!arts.length && meta.artists) for (const p of A.parseArtistPieces(meta.artists)) if (p.artists) arts = arts.concat(p.artists);
+  mix().artists = arts.map((a) => ({ name: a.name, w: a.w, on: true }));
+  const t = testCfg();
+  t.lock = true;
+  if (Number(meta.seed) > 0) t.seed = Number(meta.seed);
+  ctx.save();
+  if ($('#mixCard') && idx) { renderMix(); markGrid(); }
+}
+
+function bindTest(card) {
+  $('#stGo', card).addEventListener('click', runTest);
+  $('#stLock', card).addEventListener('change', (e) => {
+    const t = testCfg();
+    t.lock = e.target.checked;
+    if (t.lock && !t.seed && testResults[0]) t.seed = testResults[0].meta.seed; // 마지막 그림의 시드로 고정
+    ctx.save();
+    paintTestTick();
+  });
+  $('#stNewSeed', card).addEventListener('click', () => {
+    const t = testCfg();
+    t.lock = true;
+    t.seed = newSeed();
+    ctx.save();
+    paintTestTick();
+    ctx.toast(`새 시드 ${t.seed} 로 고정했습니다`);
+  });
+  $('#stKeep', card).addEventListener('change', (e) => { testCfg().keep = e.target.checked; ctx.save(); });
+  const bindField = (id, key) => $(id, card).addEventListener('input', (e) => { testCfg()[key] = e.target.value; ctx.save(); });
+  bindField('#stBefore', 'before');
+  bindField('#stAfter', 'after');
+  bindField('#stNeg', 'negative');
+  $('#stReset', card).addEventListener('click', () => {
+    if (!confirm('테스트 프롬프트와 네거티브를 기본값으로 되돌릴까요?')) return;
+    Object.assign(testCfg(), { before: TEST_DEFAULT.before, after: TEST_DEFAULT.after, negative: TEST_DEFAULT.negative });
+    ctx.save();
+    $('#stBefore', card).value = TEST_DEFAULT.before;
+    $('#stAfter', card).value = TEST_DEFAULT.after;
+    $('#stNeg', card).value = TEST_DEFAULT.negative;
+  });
+  paintTestStrip();
+}
+
+// ---------------------------------------------------------------- 지금 프롬프트의 작가 보기 (생성 탭의 작은 창)
+function promptArtists(text) {
+  const out = [];
+  for (const p of A.parseArtistPieces(String(text || ''), isArtistName)) {
+    if (p.artists) for (const a of p.artists) if (!out.some((x) => x.name === a.name)) out.push(a);
+  }
+  return out;
+}
+
+export function countPromptArtists(text) { return promptArtists(text).length; }
+
+export async function openPromptArtists(text) {
+  try { await ensureIndex(); } catch { /* 이름만 보인다 */ }
+  const list = promptArtists(text);
+  ctx.openSheet(`
+    <h3>지금 프롬프트의 작가 <small>${list.length}명</small></h3>
+    ${list.length ? `<div class="peek-grid">${list.map((a) => `<button type="button" class="peek" data-peek="${esc(a.name)}">
+        <span class="mthumb" data-artist="${esc(a.name)}"><img alt=""></span>
+        <span class="nm">${esc(a.name)}</span><span class="w">${A.fmtWeight(a.w)}</span></button>`).join('')}</div>`
+    : '<div class="empty">지금 프롬프트에 작가 태그가 없습니다</div>'}
+    <p class="hint">${idx ? `${A.MODEL_LABEL[idxModel]} 견본` : '견본 목록을 받지 못했습니다'} · 숫자는 가중치 · 그림을 누르면 크게 봅니다</p>
+    <div class="row"><button class="btn primary" type="button" id="pkEdit">그림체 탭에서 고치기</button>
+      <button class="btn" type="button" id="pkClose">닫기</button></div>`, (sheet) => {
+    if (idx) $$('[data-artist]', sheet).forEach((t) => A.loadTile(t, idx, { fallback: altHit }));
+    $$('[data-peek]', sheet).forEach((b) => b.addEventListener('click', () => openArtist(b.dataset.peek)));
+    $('#pkEdit', sheet).addEventListener('click', () => { ctx.closeModal(); ctx.switchTab('style'); });
+    $('#pkClose', sheet).addEventListener('click', () => ctx.closeModal());
+  });
 }
 
 function addArtist(name, w = DEFAULT_W) {

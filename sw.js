@@ -1,5 +1,5 @@
 // 앱 화면 파일만 캐시한다. NovelAI 요청(다른 도메인)은 건드리지 않는다.
-const CACHE = 'randomshot-v1.4.0';
+const CACHE = 'randomshot-v1.5.0';
 const DATA_CACHE = 'randomshot-data';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',

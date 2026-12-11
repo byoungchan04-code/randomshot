@@ -145,6 +145,7 @@ export function isEmpty() {
 /** 생성 탭의 '직접 조합' 카드 내용. onChange 는 무엇이 바뀌면 부른다. */
 export async function renderComposeCard(card, { onChange, onOpen }) {
   await loadScene().catch(() => null);
+  if (!card.isConnected || !card.querySelector('#composeSummary')) return; // 그사이 랜덤으로 바꿨다
   const c = compose();
   const rows = (scene ? scene.cats : []).filter(catVisible).map((cat) => {
     const sel = c.sel[cat.key] || [];

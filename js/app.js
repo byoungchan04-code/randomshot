@@ -5,7 +5,7 @@ import {
   MODELS, SAMPLERS, SCHEDULERS, normalizeModelKey, isV5, effectiveParams, costHint, buildPayload,
   generateImage, fetchSubscription, randomSeed,
 } from './nai.js';
-import { initStyle, renderStyle } from './style.js';
+import { initStyle, renderStyle, restoreStyleTest, openPromptArtists, countPromptArtists, styleBusyChanged } from './style.js';
 import { initDesigner, openDesigner, openBgDesigner } from './designer.js';
 import { initCharThumbs, fillSlotThumb, fillResultThumbs, openCharThumb, removeOwnThumb, ownUrl } from './charthumbs.js';
 import {
@@ -13,7 +13,7 @@ import {
   isEmpty as composeEmpty, sceneNow,
 } from './composer.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const STATE_KEY = 'rs.state.v1';
 const TOKEN_KEY = 'rs.token';
 const POOL_KEY = 'poolBlob';
@@ -98,8 +98,14 @@ function flushSave() {
   if (saveTimer === null) return;
   clearTimeout(saveTimer);
   saveTimer = null;
-  try { localStorage.setItem(STATE_KEY, JSON.stringify(S)); } catch (e) { console.warn('save failed', e); }
+  try {
+    localStorage.setItem(STATE_KEY, JSON.stringify(S));
+  } catch (e) {
+    console.warn('save failed', e);
+    if (!saveWarned) { saveWarned = true; toast('설정을 저장하지 못했습니다 (폰 저장 공간을 확인하세요)', true); }
+  }
 }
+let saveWarned = false;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flushSave, 250);
@@ -156,8 +162,25 @@ function render(name = currentTab) {
 }
 
 function openModal(kind) {
+  if (modalOpen) {
+    // 창 위에서 다른 창을 열면(예: 배경 고르기 → 새 배경 디자인) 옛 창을 조용히 닫고
+    // history 항목은 바꿔 쓴다. history.back() 을 부르면 그 popstate 가 새 창을 닫아 버린다.
+    const old = modalOpen;
+    modalGuard = null;
+    if (modalCleanup) { const f = modalCleanup; modalCleanup = null; try { f(); } catch (e) { console.warn(e); } }
+    if (old !== kind) hideModalEl(old);
+    modalOpen = kind;
+    history.replaceState({ modal: kind }, '');
+    return;
+  }
   modalOpen = kind;
   history.pushState({ modal: kind }, '');
+}
+function hideModalEl(kind) {
+  if (kind === 'sheet') { $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true; $('#sheet').innerHTML = ''; }
+  if (kind === 'viewer') { $('#viewer').hidden = true; $('#viewer').innerHTML = ''; }
+  if (kind === 'designer') { $('#designer').hidden = true; $('#designer').innerHTML = ''; }
+  if (kind === 'composer') { $('#composer').hidden = true; $('#composer').innerHTML = ''; }
 }
 // guard: 뒤로 가기로 닫기 전에 물어본다(false 면 닫지 않는다). cleanup: 닫힐 때 한 번 부른다.
 let modalGuard = null;
@@ -170,10 +193,7 @@ function closeModal(fromPop = false) {
   modalOpen = null;
   modalGuard = null;
   if (modalCleanup) { const f = modalCleanup; modalCleanup = null; try { f(); } catch (e) { console.warn(e); } }
-  if (kind === 'sheet') { $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true; $('#sheet').innerHTML = ''; }
-  if (kind === 'viewer') { $('#viewer').hidden = true; $('#viewer').innerHTML = ''; }
-  if (kind === 'designer') { $('#designer').hidden = true; $('#designer').innerHTML = ''; }
-  if (kind === 'composer') { $('#composer').hidden = true; $('#composer').innerHTML = ''; }
+  hideModalEl(kind);
   if (!fromPop) history.back();
 }
 window.addEventListener('popstate', () => {
@@ -183,7 +203,6 @@ window.addEventListener('popstate', () => {
 });
 
 function openSheet(html, onMount) {
-  if (modalOpen) closeModal();
   const sheet = $('#sheet');
   sheet.innerHTML = `<div class="inner">${html}</div>`;
   sheet.hidden = false;
@@ -484,16 +503,67 @@ function resolveResolutionPreview() {
   return resolveResolution();
 }
 
-async function generateOnce() {
+// ---------------------------------------------------------------- 생성 요청 (모든 생성이 같이 쓴다)
+// 한 번에 하나만(busy). 답이 없으면 GEN_TIMEOUT_MS 뒤에 끊고, cancelGen() 으로 취소한다.
+const GEN_TIMEOUT_MS = 150000;
+let genAbort = null;
+
+async function requestImage(token, req, mock = null) {
+  const ac = new AbortController();
+  let why = '';
+  genAbort = () => { why = 'cancel'; ac.abort(); };
+  const timer = setTimeout(() => { why = 'timeout'; ac.abort(); }, GEN_TIMEOUT_MS);
+  try {
+    if (mock) {
+      const p = req.payload.parameters;
+      const aborted = new Promise((_, reject) => ac.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+      return await Promise.race([mockImage(p.width, p.height, mock.prompt, mock.seed), aborted]);
+    }
+    return await generateImage(token, req, ac.signal);
+  } catch (e) {
+    if (why === 'cancel') { const err = new Error('생성을 취소했습니다'); err.cancelled = true; throw err; }
+    if (why === 'timeout') throw new Error(`${GEN_TIMEOUT_MS / 1000}초 동안 응답이 없어 요청을 끊었습니다. 다시 시도하세요`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    genAbort = null;
+  }
+}
+function cancelGen() { if (genAbort) genAbort(); }
+
+async function generateOnce({ quiet = false } = {}) {
+  if (busy) {
+    if (!quiet) toast('지금 다른 그림을 생성 중입니다', true);
+    return { ok: false, busy: true };
+  }
   const token = getToken();
   if (!token && !S.gen.mock) {
     toast('설정에서 NovelAI 영구 토큰을 먼저 넣어주세요', true);
     switchTab('settings');
     return { ok: false, fatal: true };
   }
+  setBusy(true); // 아래 await 보다 먼저 - 두 번 눌러도 요청은 하나
+  try {
+    return await generateBody(token);
+  } catch (e) {
+    toast(e.message, !e.cancelled);
+    if (e.cancelled) return { ok: false, cancelled: true, fatal: true };
+    const st = e.status ?? 0;
+    return { ok: false, status: st, fatal: [400, 401, 402, 403].includes(st) };
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function generateBody(token) {
   const p = preset();
   // 🎲 분류가 '전체에서 하나'를 뽑을 때와 배경 태그를 뺄 때 장면 목록이 있어야 한다
   if (isCompose() || activeBg()) await loadScene().catch(() => {});
+  if (activeBg() && !sceneNow()) {
+    toast('장면 태그 목록을 받지 못해 배경을 바꿔 넣을 수 없습니다. 연결을 확인하거나 배경을 빼고 그리세요', true);
+    return { ok: false, fatal: true };
+  }
+  if (S.charPos && ensurePositions(sentChars())) save();
   const { body, source } = bodyNow();
   const built = assemble({ preset: presetForGen(), body, source, characters: S.characters,
     useCharacters: S.useCharacters, wildcards: S.wildcards, expand: true, positions: !!S.charPos });
@@ -506,33 +576,23 @@ async function generateOnce() {
   const req = buildPayload({ ...built, model: p.model, width, height, steps: Number(p.steps) || 28, cfg: Number(p.cfg),
     rescale: Number(p.rescale) || 0, sampler: p.sampler, scheduler: p.scheduler, seed, varPlus: !!p.varPlus });
   const sent = req.payload.parameters;
-  setBusy(true);
-  try {
-    const blob = S.gen.mock ? await mockImage(sent.width, sent.height, built.prompt, seed)
-      : await generateImage(token, req);
-    const meta = {
-      time: Date.now(), prompt: built.prompt, negative: sent.negative_prompt, characters: built.characters,
-      model: normalizeModelKey(p.model), width: sent.width, height: sent.height, seed, steps: sent.steps,
-      cfg: sent.scale, rescale: sent.cfg_rescale, sampler: sent.sampler, scheduler: sent.noise_schedule,
-      body, source, preset: p.name, mock: !!S.gen.mock, ...(isCompose() ? { compose: true } : {}),
-      ...(activeBg() ? { bg: activeBg().name || '배경' } : {}),
-    };
-    S.gen.seed = seed;
-    S.last = { seed, width: sent.width, height: sent.height, model: meta.model };
-    bumpStats();
-    save();
-    showResult(blob, meta);
-    saveHistory(blob, meta).catch((e) => console.error('기록 저장 실패', e));
-    if (S.gen.autoDownload) downloadBlob(blob, fileName(meta));
-    refreshUsage(false);
-    return { ok: true };
-  } catch (e) {
-    toast(e.message, true);
-    const st = e.status ?? 0;
-    return { ok: false, status: st, fatal: [400, 401, 402, 403].includes(st) };
-  } finally {
-    setBusy(false);
-  }
+  const blob = await requestImage(token, req, S.gen.mock ? { prompt: built.prompt, seed } : null);
+  const meta = {
+    time: Date.now(), prompt: built.prompt, negative: sent.negative_prompt, characters: built.characters,
+    model: normalizeModelKey(p.model), width: sent.width, height: sent.height, seed, steps: sent.steps,
+    cfg: sent.scale, rescale: sent.cfg_rescale, sampler: sent.sampler, scheduler: sent.noise_schedule,
+    body, source, preset: p.name, mock: !!S.gen.mock, ...(isCompose() ? { compose: true } : {}),
+    ...(activeBg() ? { bg: activeBg().name || '배경' } : {}),
+  };
+  S.gen.seed = seed;
+  S.last = { seed, width: sent.width, height: sent.height, model: meta.model };
+  bumpStats();
+  save();
+  showResult(blob, meta);
+  saveHistory(blob, meta).catch((e) => console.error('기록 저장 실패', e));
+  if (S.gen.autoDownload) downloadBlob(blob, fileName(meta));
+  refreshUsage(false);
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------- 캐릭터 디자인의 시험 생성
@@ -599,7 +659,7 @@ async function generateDesign({ kind = 'char', prompt: charPrompt, gender = 'gir
   const sent = req.payload.parameters;
   setBusy(true);
   try {
-    const blob = S.gen.mock ? await mockImage(sent.width, sent.height, charPrompt, useSeed) : await generateImage(token, req);
+    const blob = await requestImage(token, req, S.gen.mock ? { prompt: charPrompt, seed: useSeed } : null);
     const meta = {
       time: Date.now(), prompt: built.prompt, negative: sent.negative_prompt, characters: built.characters,
       model: spec.model, width: sent.width, height: sent.height, seed: useSeed, steps: sent.steps,
@@ -609,6 +669,47 @@ async function generateDesign({ kind = 'char', prompt: charPrompt, gender = 'gir
     bumpStats();
     save();
     saveHistory(blob, meta).catch((e) => console.error('기록 저장 실패', e));
+    refreshUsage(false);
+    return { blob, meta };
+  } finally {
+    setBusy(false);
+  }
+}
+
+// ---------------------------------------------------------------- 그림체 탭 빠른 테스트
+// 지금 프리셋의 모델 · 스텝 · CFG · 샘플러로, 주어진 프롬프트와 네거티브 그대로 한 장 그린다(캐릭터 칸 없음).
+function quickSpec(width, height) {
+  const p = preset();
+  const e = effectiveParams({ model: normalizeModelKey(p.model), steps: Number(p.steps) || 28, cfg: Number(p.cfg),
+    rescale: Number(p.rescale) || 0, sampler: p.sampler, scheduler: p.scheduler, varPlus: !!p.varPlus, width, height });
+  return { ...e, label: `${MODELS[e.model].label.replace(/ \(.*\)$/, '')} (프리셋 '${p.name}')`, cost: costHint(e).text,
+    noNegative: !!MODELS[e.model].noNegative };
+}
+
+async function generateQuick({ prompt, negative, seed = null, width = 832, height = 1216, label = '빠른 테스트', extra = {}, history = true }) {
+  const token = getToken();
+  if (!token && !S.gen.mock) throw new Error('설정에서 NovelAI 영구 토큰을 먼저 넣어주세요');
+  if (busy) throw new Error('지금 다른 그림을 생성 중입니다');
+  const p = preset();
+  const wc = S.wildcards || {};
+  const built = { prompt: cleanPrompt(expandWildcards(prompt || '', wc)), negative: cleanPrompt(expandWildcards(negative || '', wc)), characters: [] };
+  if (!built.prompt) throw new Error('프롬프트가 비어 있습니다');
+  const useSeed = Number(seed) > 0 ? Number(seed) : randomSeed();
+  const req = buildPayload({ ...built, model: p.model, width, height, steps: Number(p.steps) || 28, cfg: Number(p.cfg),
+    rescale: Number(p.rescale) || 0, sampler: p.sampler, scheduler: p.scheduler, seed: useSeed, varPlus: !!p.varPlus });
+  const sent = req.payload.parameters;
+  setBusy(true);
+  try {
+    const blob = await requestImage(token, req, S.gen.mock ? { prompt: built.prompt, seed: useSeed } : null);
+    const meta = {
+      time: Date.now(), prompt: built.prompt, negative: sent.negative_prompt, characters: [],
+      model: normalizeModelKey(p.model), width: sent.width, height: sent.height, seed: useSeed, steps: sent.steps,
+      cfg: sent.scale, rescale: sent.cfg_rescale, sampler: sent.sampler, scheduler: sent.noise_schedule,
+      body: '', source: [], preset: label, mock: !!S.gen.mock, ...extra,
+    };
+    bumpStats();
+    save();
+    if (history) saveHistory(blob, meta).catch((e) => console.error('기록 저장 실패', e));
     refreshUsage(false);
     return { blob, meta };
   } finally {
@@ -637,7 +738,8 @@ async function startAuto() {
       break;
     }
     useCurrent = false;
-    const r = await generateOnce();
+    const r = await generateOnce({ quiet: true });
+    if (r.busy) { useCurrent = true; await sleep(1500); continue; } // 빠른 테스트 · 디자인 시험이 끝나길 기다린다
     if (r.ok) {
       autoDone++;
       fails = 0;
@@ -685,6 +787,7 @@ function setBusy(on) {
   }
   updateBusyOverlay();
   renderActionBar();
+  styleBusyChanged();
 }
 
 function updateBusyOverlay() {
@@ -695,10 +798,12 @@ function updateBusyOverlay() {
   if (!ov) {
     ov = document.createElement('div');
     ov.className = 'busy';
+    ov.innerHTML = '<div class="spinner"></div><div class="t"></div><button class="btn small" type="button">취소</button>';
+    $('button', ov).addEventListener('click', (e) => { e.stopPropagation(); cancelGen(); });
     stage.appendChild(ov);
   }
   const secs = Math.floor((Date.now() - genStartedAt) / 1000);
-  ov.innerHTML = `<div class="spinner"></div><div>생성 중… ${secs}초</div>`;
+  $('.t', ov).textContent = `생성 중… ${secs}초`;
 }
 
 function showResult(blob, meta) {
@@ -833,6 +938,13 @@ function renderStage() {
   updateBusyOverlay();
 }
 
+function artistCountText() {
+  try {
+    const n = countPromptArtists(buildPreview().prompt);
+    return n ? `${n}명` : '없음';
+  } catch { return '보기'; }
+}
+
 function renderGenMeta() {
   const el = $('#genMeta');
   if (!el) return;
@@ -846,7 +958,9 @@ function renderGenMeta() {
     <span class="pill">${esc(sizeText)}</span>
     <span class="pill">${S.gen.seedFixed ? `시드 고정 ${S.gen.seed || ''}` : (current.meta ? `시드 ${current.meta.seed}` : '랜덤 시드')}</span>
     <span class="pill ${cost.kind}">${cost.text}</span>
-    <span class="pill">오늘 ${fmt(today)}장</span>`;
+    <span class="pill">오늘 ${fmt(today)}장</span>
+    <button type="button" class="pill pill-btn" id="artPeek">🎨 작가 ${artistCountText()}</button>`;
+  $('#artPeek', el).addEventListener('click', () => openPromptArtists(buildPreview().prompt));
 }
 
 const MODE_SEG = () => `<div class="row mode-seg">
@@ -1079,9 +1193,27 @@ function sentChars() {
   return S.useCharacters ? S.characters.filter((c) => c.enabled && String(c.prompt || '').trim()).slice(0, 6) : [];
 }
 
-function spreadPositions(list, all = false) {
+// 가운데부터 바깥으로 - 빈 칸을 찾을 때의 순서
+const POS_ORDER = [3, 2, 4, 1, 5].flatMap((r) => ['C', 'B', 'D', 'A', 'E'].map((col) => `${col}${r}`));
+
+/** 직접 배치에서 자리가 없는 캐릭터를 빈 칸에 놓는다(이미 놓인 칸은 피한다). 바뀌었으면 true. */
+function ensurePositions(list) {
+  const used = new Set(list.map((c) => c.pos).filter(Boolean));
+  const order = [...posSpread(list.length), ...POS_ORDER];
+  let changed = false;
+  for (const c of list) {
+    if (c.pos) continue;
+    c.pos = order.find((k) => !used.has(k)) || 'C3';
+    used.add(c.pos);
+    changed = true;
+  }
+  return changed;
+}
+
+/** '나란히': 가운데 줄에 고르게 다시 놓는다. */
+function spreadPositions(list) {
   const spots = posSpread(list.length);
-  list.forEach((c, i) => { if (all || !c.pos) c.pos = spots[i]; });
+  list.forEach((c, i) => { c.pos = spots[i]; });
 }
 
 function posBoardHtml(list) {
@@ -1096,7 +1228,11 @@ function posBoardHtml(list) {
         ${here.length ? here.map(([, i]) => `<b style="background:${POS_COLORS[i]}">${i + 1}</b>`).join('') : `<i>${key}</i>`}</button>`);
     }
   }
+  const count = {};
+  list.forEach((c) => { count[c.pos] = (count[c.pos] || 0) + 1; });
+  const dup = Object.keys(count).filter((k) => count[k] > 1);
   return `<div class="pos-board" style="width:${width}px;aspect-ratio:${w}/${h}">${cells.join('')}</div>
+    ${dup.length ? `<p class="hint" style="color:var(--warn);margin:6px 0 0;text-align:center">⚠ ${esc(dup.join(', '))} 칸에 두 명 이상이 겹쳐 있습니다</p>` : ''}
     <div class="chipbox pos-chars">${list.map((c, i) => `<button type="button" class="toggle small ${i === posActive ? 'on' : ''}" data-pa="${i}">
       <b class="dot" style="background:${POS_COLORS[i]}">${i + 1}</b> ${esc(charLabel(c))} <small>${esc(c.pos || 'C3')}</small></button>`).join('')}</div>
     <div class="row" style="gap:6px;margin-top:6px"><span class="hint grow" style="margin:0">캐릭터를 고르고 칸을 누르세요 (${w}×${h} 기준)</span>
@@ -1110,6 +1246,7 @@ function renderCharCard() {
   const list = sentChars();
   if (posActive >= list.length) posActive = 0;
   const v3 = MODELS[normalizeModelKey(preset().model)].profile === 'v3';
+  if (S.charPos && !v3 && ensurePositions(list)) save();
   card.innerHTML = `
     <div class="row between"><h2 style="margin:0">캐릭터 ${S.useCharacters ? '' : '<small>(꺼짐)</small>'}</h2>
       <button class="btn small" type="button" id="gotoChars">편집</button></div>
@@ -1118,6 +1255,7 @@ function renderCharCard() {
         : '<span class="hint">캐릭터 탭에서 고정할 캐릭터를 추가하세요</span>'}
     </div>
     ${enabled.length > 6 ? '<p class="hint" style="color:var(--warn)">켜진 캐릭터가 6명을 넘어 앞의 6명만 들어갑니다</p>' : ''}
+    ${list.length && v3 ? '<p class="hint" style="color:var(--warn)">V3 모델은 캐릭터 칸이 없어 켜진 캐릭터가 들어가지 않습니다</p>' : ''}
     ${list.length && !v3 ? `<div class="row pos-mode" style="margin-top:10px"><span class="hint" style="margin:0">위치</span>
       <button type="button" class="toggle small ${S.charPos ? '' : 'on'}" data-pm="ai">AI 선택</button>
       <button type="button" class="toggle small ${S.charPos ? 'on' : ''}" data-pm="custom">직접 배치</button></div>
@@ -1126,14 +1264,14 @@ function renderCharCard() {
   $$('[data-ci]', card).forEach((b) => b.addEventListener('click', () => {
     const c = S.characters[Number(b.dataset.ci)];
     c.enabled = !c.enabled;
-    if (c.enabled && S.charPos && !c.pos) spreadPositions(sentChars());
+    if (c.enabled && S.charPos) ensurePositions(sentChars());
     save();
     renderCharCard();
     updatePreview();
   }));
   $$('[data-pm]', card).forEach((b) => b.addEventListener('click', () => {
     S.charPos = b.dataset.pm === 'custom';
-    if (S.charPos) spreadPositions(list);
+    if (S.charPos) ensurePositions(list);
     save();
     renderCharCard();
     updatePreview();
@@ -1149,7 +1287,7 @@ function renderCharCard() {
     updatePreview();
   }));
   const sp = $('#posSpread', card);
-  if (sp) sp.addEventListener('click', () => { spreadPositions(list, true); save(); renderCharCard(); updatePreview(); });
+  if (sp) sp.addEventListener('click', () => { spreadPositions(list); save(); renderCharCard(); updatePreview(); });
 }
 
 function charLabel(c) {
@@ -1678,7 +1816,6 @@ function appendGallery(items) {
 
 function openViewer({ blob, url, meta, id, revoke }) {
   if (!blob) return;
-  if (modalOpen) closeModal();
   const el = $('#viewer');
   const m = meta || {};
   const chars = (m.characters || []).map((c, i) => `캐릭터 ${i + 1}: ${c.prompt}`).join('\n');
@@ -1690,16 +1827,26 @@ function openViewer({ blob, url, meta, id, revoke }) {
     <div class="bar">
       <button class="btn primary" type="button" id="vSave">저장</button>
       <button class="btn" type="button" id="vShare">공유</button>
-      <button class="btn" type="button" id="vReuse">이 프롬프트로</button>
+      ${m.styleTest ? '<button class="btn" type="button" id="vMix">이 조합 · 시드 불러오기</button>'
+    : m.design ? '' : '<button class="btn" type="button" id="vReuse">이 프롬프트로</button>'}
       ${id ? '<button class="btn danger" type="button" id="vDel">삭제</button>' : ''}
       <button class="btn" type="button" id="vClose" style="margin-left:auto">닫기</button>
     </div>`;
   el.hidden = false;
   openModal('viewer');
+  if (revoke) setModalCleanup(() => URL.revokeObjectURL(url)); // 뒤로 가기 · 삭제로 닫혀도 정리
   const name = fileName(m.time ? m : { ...m, time: Date.now(), seed: m.seed || 0 });
   $('#vSave', el).addEventListener('click', () => downloadBlob(blob, name));
   $('#vShare', el).addEventListener('click', () => shareBlob(blob, name));
-  $('#vReuse', el).addEventListener('click', () => {
+  const vMix = $('#vMix', el);
+  if (vMix) vMix.addEventListener('click', () => {
+    closeModal();
+    restoreStyleTest(m);
+    switchTab('style');
+    toast(`이 그림의 작가 조합과 시드 ${m.seed} 를 불러왔습니다 (시드 고정)`);
+  });
+  const vReuse = $('#vReuse', el);
+  if (vReuse) vReuse.addEventListener('click', () => {
     S.current = { row: null, body: m.body || '', source: m.source || [], removed: [], rating: '', size: [m.width, m.height] };
     S.gen.mode = 'random'; // 기록의 본문은 랜덤 칸에 넣는다(직접 조합은 그대로 남는다)
     S.gen.seed = m.seed;
@@ -1715,10 +1862,7 @@ function openViewer({ blob, url, meta, id, revoke }) {
     closeModal();
     renderHistory();
   });
-  $('#vClose', el).addEventListener('click', () => {
-    closeModal();
-    if (revoke) URL.revokeObjectURL(url);
-  });
+  $('#vClose', el).addEventListener('click', () => closeModal());
 }
 
 // ---------------------------------------------------------------- 설정 화면
@@ -1980,6 +2124,7 @@ const ctx = {
   save, toast, openSheet, closeModal, openModal, esc, fmt, $, $$, uid, preset, isV5, switchTab, generateNow,
   bundle: () => bundleInfo,
   designSpec, generateDesign, isBusy: () => busy, setModalGuard, setModalCleanup,
+  quickSpec, generateQuick, openViewer, cancelGen, tab: () => currentTab,
 };
 initStyle(ctx);
 initDesigner(ctx);

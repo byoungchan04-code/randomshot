@@ -181,8 +181,12 @@ export function openDesigner(slotIndex = null, onDone = () => {}) { return openK
 /** 저장된 배경(S.backgrounds)을 만들거나 고친다. onDone(index) 는 저장 뒤 부른다. */
 export function openBgDesigner(index = null, onDone = () => {}) { return openKind('bg', index, onDone); }
 
+let openSeq = 0; // 화면을 열 때마다 하나씩 - 닫고 다시 연 화면에 옛 생성 결과가 들어오지 않게
+
 async function openKind(kind, slotIndex, onDone) {
   const S = ctx.S;
+  const my = ++openSeq;
+  const alive = () => my === openSeq && !$('#designer').hidden;
   const K = KIND[kind];
   const isBg = kind === 'bg';
   const el = $('#designer');
@@ -327,8 +331,9 @@ async function openKind(kind, slotIndex, onDone) {
   };
   const paintGo = () => {
     const go = $('#dzGo', el);
-    go.disabled = generating;
-    go.textContent = generating ? `생성 중… ${secs()}초` : '▶ 생성';
+    go.classList.toggle('danger', generating);
+    go.classList.toggle('primary', !generating);
+    go.textContent = generating ? `■ 취소 · ${secs()}초` : '▶ 생성';
     const t = $('.dz-busy .t', el);
     if (t) t.textContent = `생성 중… ${secs()}초`;
   };
@@ -346,17 +351,17 @@ async function openKind(kind, slotIndex, onDone) {
     try {
       const { blob, meta } = await ctx.generateDesign({ kind, prompt, gender: st.gender, style: styleNow(), artists: styleNow() === 'naia' ? artText() : '',
         res: S.designRes || 'standard', seed: seedLock ? lockedSeed : null });
-      if (el.hidden) return; // 그사이 닫혔다(생성 기록에는 남아 있다)
+      if (!alive()) return; // 그사이 닫혔다(생성 기록에는 남아 있다)
       cands.unshift({ blob, url: URL.createObjectURL(blob), seed: meta.seed, prompt });
       while (cands.length > MAX_CANDS) URL.revokeObjectURL(cands.pop().url);
       picked = 0;
       dirty = true;
     } catch (e) {
-      ctx.toast(e.message, true);
+      if (alive()) ctx.toast(e.message, !e.cancelled);
     } finally {
       generating = false;
       clearInterval(genTimer);
-      if (!el.hidden) { paintGo(); paintStage(); paintCands(); paintSeed(); }
+      if (alive()) { paintGo(); paintStage(); paintCands(); paintSeed(); }
     }
   };
 
@@ -516,7 +521,7 @@ async function openKind(kind, slotIndex, onDone) {
     onDone(i);
     ctx.generateNow();
   });
-  $('#dzGo', el).addEventListener('click', runPreview);
+  $('#dzGo', el).addEventListener('click', () => (generating ? ctx.cancelGen() : runPreview()));
   $('#dzMini', el).addEventListener('click', () => body.scrollTo({ top: 0, behavior: 'smooth' }));
   $('#dzStage', el).addEventListener('click', () => {
     if (!cands[picked] && !savedThumb) return;
