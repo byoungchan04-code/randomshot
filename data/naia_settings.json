@@ -1,0 +1,345 @@
+{
+ "format": "naia-mobile-settings",
+ "version": 1,
+ "presets": [
+  {
+   "name": "recommend",
+   "active": false,
+   "prefix": "1.2::artist:kim eb ::, 0.7::artist:torino aqua ::, 0.6::artist:mikozin ::, 0.4::tianliang duohe fangdongye, ixy ::, 0.5::kedama milk ::, 0.7::artist:quasarcake ::, 0.7::artist:channel (caststation) ::, 0.6::artist:tab head ::, 0.5::artist:qiandaiyiyu ::, 0.5::artist:mika pikazo ::, 0.3::artist:wanke ::, 0.4::artist:freng ::, 0.25::artist:cutesexyrobutts ::",
+   "postfix": "year 2025, year 2024, 1.2::3d ::, 1.2::blender (medium) ::, detailed eyes, silky skin, detailed skin texture, masterpiece, best quality, very aesthetic, highres, best illustration, novel illustration, -1.2::simple illustration ::, -1::artist collaboration ::, -1::multiple views ::, -1::duplicate ::, -0.8::censored ::",
+   "autoHide": "monochrome, doujin cover, bad source, __censor__, uncensored, female pubic hair, bad id, _logo, bad twitter id, comic, __background__, ~blurry background, ~sky background, character doll, stuffed animal, stuffed toy, speech bubble, cyclops, pov, 3d, glasses, mole, text focus, thought bubble, watermark, web address, body writing, fake screenshot, facing away, |_|, __piercing__, tattoo, _tattoo, _text, sound effects, greyscale, multiple views, __pubic hair__, peeing, rabbit, __censor__, pregnant, __chess__, trading card, __(medium)__, __theme__, child on child, covered clitoris, _gag, sketch, poke_, __pokemon__, recording, viewfinder, multiple boys, __measuring__, multiple views, big belly, curvy, doll joints, looking at viewer, timestamp, battery indicator, tan, fake phone screenshot, stomach bulge, __beach__, __shower__, on table, huge penis, __bug__, giant insect, belly, eye mask, circle cut, dark nipples, signature, alternate race, alternate species, dark nipples, livestream, slap mark, x-ray, armpit hair, health bar, snapchat, facial mark, emoji, command spell, dark areolae, __piercing__, __bed__, __pillow__, __sheet__, body markings, obese, __long tongue__, toddlercon, __name__, handprint, __pasties__, mini person, __butt plug__, __eyepatch__, oppai loli, sex toy, loli, chibi, chibi inset, makeup, mascara, large breasts, runny makeup, third eye, anal hair, __halo__, __(style)__, __(cosplay)__, __freckles__, braces, gag, __joint__",
+   "pe": {
+    "remove_author": true,
+    "remove_work_title": true,
+    "remove_character_name": true,
+    "remove_character_features": true,
+    "remove_clothes": true,
+    "remove_clothing_event": false,
+    "remove_color": true,
+    "remove_location_and_background_color": false,
+    "remove_expression": false,
+    "remove_pose_action": false,
+    "remove_meta_tags": true,
+    "remove_object_tags": true,
+    "remove_noise_tags": true,
+    "closed_eyes_sync": true,
+    "e621_auto_boost": false,
+    "danbooru_auto_weight": false,
+    "tag_implication_compression": true,
+    "category_annotation": false
+   },
+   "negative": "text, logo, signature, watermark, too many watermarks, chibi inset, 0.4::artist:nameo (judgemasterkou), artist:matsunaga kouyou::, artist collaboration, chibi, 1990s (style), bad anatomy, distorted anatomy, disfigured, bad hands, missing finger, extra digits, mutation, extra arms, extra legs, long neck, bad feet, very displeasing, undetailed eyes, multiple views, negative space, blank page, variant set, large variant set, 4koma, 2koma, oekaki, halftone, screentone, artistic error, film grain, scan artifacts, jpeg artifacts, chromatic aberration, dithering, disorganized colors, lowres, worst quality, bad quality, cheesy, sloppiness, unfinished, Incomplete, ai-generated",
+   "model": "NAID5C",
+   "sampler": "k_euler_ancestral",
+   "scheduler": "karras",
+   "steps": 26,
+   "cfg": 5.0,
+   "rescale": 0.28,
+   "varPlus": true,
+   "resolution": "1216 x 832"
+  },
+  {
+   "name": "recommend_1",
+   "active": false,
+   "prefix": "0.6::artist:shiina excel ::, 0.5::artist:akieda ::, 0.3::artist:sowel (sk3) ::, 0.7::artist:noa (nagareboshi) ::, -1::artist collaboration ::",
+   "postfix": "0.35::crosshatching, countershading, ::, 0.8::perspective, low-angle view ::, 0.15::light particles ::, 0.33::oekaki, cel shading, hatching (texture), graphite (medium), thin jaggy lines ::, 0.4::hong (white spider) ::, 0.55::dino (dinoartforame) ::, 0.5::depth of field, foreshortening ::, best quality, very aesthetic, amazing quality, incredibly absurdres, year 2024, highly aesthetic Pixiv style illustration, clean composition, very thin lineart, high contrast, beautiful background, high-quality digital art, high complexity, -0.25::low complexity ::",
+   "autoHide": "monochrome, doujin cover, bad source, __censor__, uncensored, female pubic hair, bad id, _logo, bad twitter id, comic, __background__, ~blurry background, ~sky background, character doll, stuffed animal, stuffed toy, speech bubble, cyclops, pov, 3d, glasses, mole, text focus, thought bubble, watermark, web address, body writing, fake screenshot, facing away, |_|, __piercing__, tattoo, _tattoo, _text, sound effects, greyscale, multiple views, __pubic hair__, peeing, rabbit, __censor__, pregnant, __chess__, trading card, __(medium)__, __theme__, child on child, covered clitoris, _gag, sketch, poke_, __pokemon__, recording, viewfinder, multiple boys, __measuring__, multiple views, big belly, curvy, doll joints, dark-skinned male, looking at viewer, timestamp, battery indicator, tan, fake phone screenshot, stomach bulge, __beach__, __shower__, on table, huge penis, __bug__, giant insect, belly, eye mask, circle cut, dark nipples, signature, alternate race, alternate species, dark nipples, livestream, slap mark, x-ray, armpit hair, health bar, snapchat, facial mark, emoji, command spell, dark areolae, __piercing__, __bed__, __pillow__, __sheet__, body markings, obese, __long tongue__, toddlercon, __name__, handprint, __pasties__, mini person, __butt plug__, __eyepatch__, oppai loli, sex toy, loli, chibi, chibi inset, makeup, mascara, large breasts, runny makeup, third eye, anal hair, __halo__, __(style)__, __(cosplay)__",
+   "pe": {
+    "remove_author": true,
+    "remove_work_title": true,
+    "remove_character_name": true,
+    "remove_character_features": true,
+    "remove_clothes": true,
+    "remove_clothing_event": true,
+    "remove_color": true,
+    "remove_location_and_background_color": false,
+    "remove_expression": false,
+    "remove_pose_action": false,
+    "remove_meta_tags": true,
+    "remove_object_tags": true,
+    "remove_noise_tags": false,
+    "closed_eyes_sync": true,
+    "e621_auto_boost": false,
+    "danbooru_auto_weight": false,
+    "tag_implication_compression": false,
+    "category_annotation": true
+   },
+   "negative": "lowres, bad quality, normal quality, very displeasing, abstract, mutated, monochrome, bleed through, gif artifacts, jpeg artifacts, scan artifacts, bad hands, artistic error, bad anatomy, extra digits, glitch, chromatic aberration abuse, distortion, haze, anaglyph, faded, 1.5::moire ::, high contrast, flipnote studio (medium), ink (medium), cubism, saturated, outline, retro artstyle, partially colored, flat color, blending, ukiyo-e, sumi-e, minimalism, ai-generated, 1980s (style), bkub (style), yasuhiko yoshikazu (style), blender (medium), 1.15::multiple views ::",
+   "model": "NAID5F",
+   "sampler": "k_euler_ancestral",
+   "scheduler": "karras",
+   "steps": 28,
+   "cfg": 7.0,
+   "rescale": 0.0,
+   "varPlus": false,
+   "resolution": "1024 x 1024"
+  },
+  {
+   "name": "메인 그림체 후보 - 1",
+   "active": false,
+   "prefix": "0.5::artist:tsukioka tsukiho ::, 0.5::artist:ayu (mog) ::,  0.3::artist:yamamoto souichirou ::, 0.4::artist:dayama ::,\n year 2025, year 2026, \n\n-0.5::skindentation ::\n-2::text::, -1::artist collaboration, multiple views::, \n",
+   "postfix": "simple background, best quality, very aesthetic, masterpiece, no text, medium complexity, -1::flat color::, textless cover page, , -2::close-up::, -0.4::high contrast::,",
+   "autoHide": "monochrome, doujin cover, bad source, __censor__, uncensored, female pubic hair, bad id, _logo, bad twitter id, comic, __background__, ~blurry background, ~sky background, character doll, stuffed animal, stuffed toy, speech bubble, cyclops, pov, 3d, glasses, mole, text focus, thought bubble, watermark, web address, body writing, fake screenshot, facing away, |_|, __piercing__, tattoo, _tattoo, _text, sound effects, greyscale, multiple views, __pubic hair__, peeing, rabbit, __censor__, pregnant, __chess__, trading card, __(medium)__, __theme__, child on child, covered clitoris, _gag, sketch, poke_, __pokemon__, recording, viewfinder, multiple boys, __measuring__, multiple views, big belly, curvy, doll joints, looking at viewer, timestamp, battery indicator, tan, fake phone screenshot, stomach bulge, __beach__, __shower__, on table, huge penis, __bug__, giant insect, belly, eye mask, circle cut, dark nipples, signature, alternate race, alternate species, dark nipples, livestream, slap mark, x-ray, armpit hair, health bar, snapchat, facial mark, emoji, command spell, dark areolae, __piercing__, __bed__, __pillow__, __sheet__, body markings, obese, __long tongue__, toddlercon, __name__, handprint, __pasties__, mini person, __butt plug__, __eyepatch__, oppai loli, sex toy, loli, chibi, chibi inset, makeup, mascara, large breasts, runny makeup, third eye, anal hair, __halo__, __(style)__, __(cosplay)__, __freckles__, braces, gag, __joint__",
+   "pe": {
+    "remove_author": true,
+    "remove_work_title": true,
+    "remove_character_name": true,
+    "remove_character_features": true,
+    "remove_clothes": true,
+    "remove_clothing_event": false,
+    "remove_color": true,
+    "remove_location_and_background_color": false,
+    "remove_expression": false,
+    "remove_pose_action": false,
+    "remove_meta_tags": true,
+    "remove_object_tags": true,
+    "remove_noise_tags": true,
+    "closed_eyes_sync": true,
+    "e621_auto_boost": false,
+    "danbooru_auto_weight": false,
+    "tag_implication_compression": true,
+    "category_annotation": false
+   },
+   "negative": "nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page, official style, official_art, 4koma, 2koma, anatomical structure error, Imperfect Fingers, empty eyes, bad eyes, cloudy eyes, blank eyes, bad proportions, extra digits, fewer digits, amputee, distorted composition, bad perspective, fewer details, unfinished, flat color, thick outlines, glossy, lens flare,",
+   "model": "NAID4.5F",
+   "sampler": "k_euler_ancestral",
+   "scheduler": "karras",
+   "steps": 26,
+   "cfg": 5.0,
+   "rescale": 0.0,
+   "varPlus": true,
+   "resolution": "1088 x 960"
+  },
+  {
+   "name": "연습용 - 3",
+   "active": false,
+   "prefix": "0.5::artist:tsukioka tsukiho ::, 0.5::artist:ayu (mog) ::,  0.3::artist:yamamoto souichirou ::, 0.4::artist:dayama ::,\n year 2025, year 2026, \n\n-0.5::skindentation ::\n-2::text::, -1::artist collaboration, multiple views::, \n",
+   "postfix": "simple background, best quality, very aesthetic, masterpiece, no text, medium complexity, -1::flat color::, textless cover page, , -2::close-up::, -0.4::high contrast::,",
+   "autoHide": "monochrome, doujin cover, bad source, __censor__, uncensored, female pubic hair, bad id, _logo, bad twitter id, comic, __background__, ~blurry background, ~sky background, character doll, stuffed animal, stuffed toy, speech bubble, cyclops, pov, 3d, glasses, mole, text focus, thought bubble, watermark, web address, body writing, fake screenshot, facing away, |_|, __piercing__, tattoo, _tattoo, _text, sound effects, greyscale, multiple views, __pubic hair__, peeing, rabbit, __censor__, pregnant, __chess__, trading card, __(medium)__, __theme__, child on child, covered clitoris, _gag, sketch, poke_, __pokemon__, recording, viewfinder, multiple boys, __measuring__, multiple views, big belly, curvy, doll joints, looking at viewer, timestamp, battery indicator, tan, fake phone screenshot, stomach bulge, __beach__, __shower__, on table, huge penis, __bug__, giant insect, belly, eye mask, circle cut, dark nipples, signature, alternate race, alternate species, dark nipples, livestream, slap mark, x-ray, armpit hair, health bar, snapchat, facial mark, emoji, command spell, dark areolae, __piercing__, __bed__, __pillow__, __sheet__, body markings, obese, __long tongue__, toddlercon, __name__, handprint, __pasties__, mini person, __butt plug__, __eyepatch__, oppai loli, sex toy, loli, chibi, chibi inset, makeup, mascara, large breasts, runny makeup, third eye, anal hair, __halo__, __(style)__, __(cosplay)__, __freckles__, braces, gag, __joint__",
+   "pe": {
+    "remove_author": true,
+    "remove_work_title": true,
+    "remove_character_name": true,
+    "remove_character_features": true,
+    "remove_clothes": true,
+    "remove_clothing_event": false,
+    "remove_color": true,
+    "remove_location_and_background_color": false,
+    "remove_expression": false,
+    "remove_pose_action": false,
+    "remove_meta_tags": true,
+    "remove_object_tags": true,
+    "remove_noise_tags": true,
+    "closed_eyes_sync": true,
+    "e621_auto_boost": false,
+    "danbooru_auto_weight": false,
+    "tag_implication_compression": true,
+    "category_annotation": false
+   },
+   "negative": "nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page, official style, official_art, 4koma, 2koma, anatomical structure error, Imperfect Fingers, empty eyes, bad eyes, cloudy eyes, blank eyes, bad proportions, extra digits, fewer digits, amputee, distorted composition, bad perspective, fewer details, unfinished, flat color, thick outlines, glossy, lens flare,",
+   "model": "NAID4.5F",
+   "sampler": "k_euler_ancestral",
+   "scheduler": "karras",
+   "steps": 26,
+   "cfg": 5.0,
+   "rescale": 0.0,
+   "varPlus": true,
+   "resolution": "1152 x 896"
+  },
+  {
+   "name": "연습용-2",
+   "active": false,
+   "prefix": "0.5::artist:kagemichi ::, 0.3::artist:kumasteam ::, 0.45::artist:k.t.cube ::, 0.5::artist:tsukioka tsukiho ::, 0.35::artist:neko sensha ::, 0.2::artist:370ml ::, 0.4::artist:kitano yukito ::, 0.5::artist:naga u ::, 0.6::artist:yamamoto souichirou ::,\n year 2025, year 2026, \n\n-0.5::skindentation ::\n-2::text::, -1::artist collaboration, multiple views::, \n",
+   "postfix": "simple background, best quality, very aesthetic, masterpiece, no text, very aesthetic, masterpiece, no text, -1::flat color::, high complexity, textless cover page, , very aesthetic, masterpiece, no text, -2::close-up::,",
+   "autoHide": "monochrome, doujin cover, bad source, __censor__, uncensored, female pubic hair, bad id, _logo, bad twitter id, comic, __background__, ~blurry background, ~sky background, character doll, stuffed animal, stuffed toy, speech bubble, cyclops, pov, 3d, glasses, mole, text focus, thought bubble, watermark, web address, body writing, fake screenshot, facing away, |_|, __piercing__, tattoo, _tattoo, _text, sound effects, greyscale, multiple views, __pubic hair__, peeing, rabbit, __censor__, pregnant, __chess__, trading card, __(medium)__, __theme__, child on child, covered clitoris, _gag, sketch, poke_, __pokemon__, recording, viewfinder, multiple boys, __measuring__, multiple views, big belly, curvy, doll joints, looking at viewer, timestamp, battery indicator, tan, fake phone screenshot, stomach bulge, __beach__, __shower__, on table, huge penis, __bug__, giant insect, belly, eye mask, circle cut, dark nipples, signature, alternate race, alternate species, dark nipples, livestream, slap mark, x-ray, armpit hair, health bar, snapchat, facial mark, emoji, command spell, dark areolae, __piercing__, __bed__, __pillow__, __sheet__, body markings, obese, __long tongue__, toddlercon, __name__, handprint, __pasties__, mini person, __butt plug__, __eyepatch__, oppai loli, sex toy, loli, chibi, chibi inset, makeup, mascara, large breasts, runny makeup, third eye, anal hair, __halo__, __(style)__, __(cosplay)__, __freckles__, braces, gag, __joint__",
+   "pe": {
+    "remove_author": true,
+    "remove_work_title": true,
+    "remove_character_name": true,
+    "remove_character_features": true,
+    "remove_clothes": true,
+    "remove_clothing_event": false,
+    "remove_color": true,
+    "remove_location_and_background_color": false,
+    "remove_expression": false,
+    "remove_pose_action": false,
+    "remove_meta_tags": true,
+    "remove_object_tags": true,
+    "remove_noise_tags": true,
+    "closed_eyes_sync": true,
+    "e621_auto_boost": false,
+    "danbooru_auto_weight": false,
+    "tag_implication_compression": true,
+    "category_annotation": false
+   },
+   "negative": "nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page, official style, official_art, 4koma, 2koma, anatomical structure error, Imperfect Fingers, empty eyes, bad eyes, cloudy eyes, blank eyes, bad proportions, extra digits, fewer digits, amputee, distorted composition, bad perspective, fewer details, unfinished, flat color, thick outlines",
+   "model": "NAID4.5F",
+   "sampler": "k_euler_ancestral",
+   "scheduler": "karras",
+   "steps": 26,
+   "cfg": 5.0,
+   "rescale": 0.0,
+   "varPlus": true,
+   "resolution": "1088 x 960"
+  },
+  {
+   "name": "연습용",
+   "active": true,
+   "prefix": "0.5::artist:kagemichi ::, 0.3::artist:kumasteam ::, 0.45::artist:k.t.cube ::, 0.5::artist:tsukioka tsukiho ::, 0.35::artist:neko sensha ::, 0.2::artist:370ml ::, 0.4::artist:kitano yukito ::, 0.5::artist:naga u ::, 0.6::artist:yamamoto souichirou ::,\n year 2025, year 2026, \n\n-0.5::skindentation ::\n-2::text::, -1::artist collaboration, multiple views::, ",
+   "postfix": "simple background, best quality, very aesthetic, masterpiece, no text, very aesthetic, masterpiece, no text, -1::flat color::, high complexity, textless cover page, , very aesthetic, masterpiece, no text, -2::close-up::,",
+   "autoHide": "monochrome, doujin cover, bad source, __censor__, uncensored, female pubic hair, bad id, _logo, bad twitter id, comic, __background__, ~blurry background, ~sky background, character doll, stuffed animal, stuffed toy, speech bubble, cyclops, pov, 3d, glasses, mole, text focus, thought bubble, watermark, web address, body writing, fake screenshot, facing away, |_|, __piercing__, tattoo, _tattoo, _text, sound effects, greyscale, multiple views, __pubic hair__, peeing, rabbit, __censor__, pregnant, __chess__, trading card, __(medium)__, __theme__, child on child, covered clitoris, _gag, sketch, poke_, __pokemon__, recording, viewfinder, multiple boys, __measuring__, multiple views, big belly, curvy, doll joints, looking at viewer, timestamp, battery indicator, tan, fake phone screenshot, stomach bulge, __beach__, __shower__, on table, huge penis, __bug__, giant insect, belly, eye mask, circle cut, dark nipples, signature, alternate race, alternate species, dark nipples, livestream, slap mark, x-ray, armpit hair, health bar, snapchat, facial mark, emoji, command spell, dark areolae, __piercing__, __bed__, __pillow__, __sheet__, body markings, obese, __long tongue__, toddlercon, __name__, handprint, __pasties__, mini person, __butt plug__, __eyepatch__, oppai loli, sex toy, loli, chibi, chibi inset, makeup, mascara, large breasts, runny makeup, third eye, anal hair, __halo__, __(style)__, __(cosplay)__, __freckles__, braces, gag, __joint__",
+   "pe": {
+    "remove_author": true,
+    "remove_work_title": true,
+    "remove_character_name": true,
+    "remove_character_features": true,
+    "remove_clothes": true,
+    "remove_clothing_event": false,
+    "remove_color": true,
+    "remove_location_and_background_color": false,
+    "remove_expression": false,
+    "remove_pose_action": false,
+    "remove_meta_tags": true,
+    "remove_object_tags": true,
+    "remove_noise_tags": true,
+    "closed_eyes_sync": true,
+    "e621_auto_boost": false,
+    "danbooru_auto_weight": false,
+    "tag_implication_compression": true,
+    "category_annotation": false
+   },
+   "negative": "lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page, official style, official_art, 4koma, 2koma, anatomical structure error, Imperfect Fingers, empty eyes, bad eyes, cloudy eyes, blank eyes, bad proportions, extra digits, fewer digits, amputee, distorted composition, bad perspective, fewer details, unfinished, flat color, thick outlines",
+   "model": "NAID5F",
+   "sampler": "k_euler_ancestral",
+   "scheduler": "karras",
+   "steps": 28,
+   "cfg": 6.0,
+   "rescale": 0.72,
+   "varPlus": true,
+   "resolution": "832 x 1216"
+  }
+ ],
+ "characters": [
+  {
+   "name": "hakurei reimu",
+   "prompt": "girl, hakurei reimu, 0.5::touhou ::, brown hair, brown eyes, medium breasts, long hair",
+   "uc": "",
+   "enabled": true
+  },
+  {
+   "name": "",
+   "prompt": "boy, huge male, hairy arms, huge thighs, ejaculation, muscular male, medium penis, male pubic hair, motion lines,",
+   "uc": "x-ray,",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "girl, cowboy shot, pekomama, mature, long hair, long hair, braid, bra, black pantyhose, dirty skin, sassy, nose, trembling, motion lines, curvy, narrow waist, {{{scowl, shocked, :o, trembling}}}, uncensored, from above, ornaments, straight-on, hurt, wounded, breasts out, big breasts, {{{rape, wide-eyed, pinned}}}, shattered, {{{disgust, rough sex}}}, spread legs, female pubic hair, head tilt, excessive tears, frail, toned, lips, streaming tears, resisting, 1.5::very scared,excessive crying, looking at viewer, flinch::,  defeat, deep penetration, torn clothes, skimpy costume, alternate costume, tired, on back, pussy, scared, open mouth, exhausted, cum in pussy, 0.4::sweat::, female orgasm, ^^^,",
+   "uc": "nsfw, elf ears, alternate ears, from below, looking down, bandage, blue bruise,",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "girl, hatsune miku, 0.5::vocaloid ::, aqua hair, aqua eyes, medium breasts, long hair, twintails, very long hair",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "girl, kirisame marisa, 0.5::touhou ::, blonde hair, yellow eyes, medium breasts, long hair, braid",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "girl, izayoi sakuya, 0.5::touhou ::, grey hair, blue eyes, large breasts, braid, twin braids, short hair",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "girl, ishmael (project moon), -0.7::project moon ::, orange hair, green eyes, large breasts, long hair, very long hair",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "boy, mishima kazuya, 0.5::tekken ::, black hair, red eyes, heterochromia, black eyes, scar, thick eyebrows, scar on face, v-shaped eyebrows, short hair, scar on cheek, scar on arm, sideburns",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "boy, yi sang (project moon), -0.7::project moon ::, black hair, black eyes, short hair",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "artoria pendragon (fate)",
+   "prompt": "girl, artoria pendragon (fate), -0.7::fate (series) ::, blonde hair, green eyes, large breasts, ahoge",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "boy, black hair, short hair, choppy bangs, single braid, thick eyebrows, toned, mature man, sharp jawline, big eyes, sharp eyes, tall and muscular, 20s, manhwa style, masculine features, korean clothes, white jeogori (clothes), baggy pants, white socks, leg wraps, straw shoes, yellow ribbon, joseon, -1::chinese clothes, japanese clothes, see-through clothes, exposed muscle, decorations, cape ::",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "girl, streaked hair, multicolored hair, 2::light blue hair::, white hair, hair bun, medium hair, straight hair, crossed bangs, blue eyes, bright pupils, colored eyelashes, mole under eye, sideburns, slight blush, gentle eyes, medium breasts, pale skin, narrow waist, skinny, slim legs, tiger girl, light blue tiger ears, light blue tiger tail, korean clothes, traditional clothes, hanbok, long skirt, baggy pants, white topwear, apron, white socks, leg wraps, sleeve wraps, bandaged hand, light blue skirt, white bandana, bandana ribbon, straw sandles, waraji, -1::underboob cutout, breastless clothes, ornate border, side slit, skirt pull, exposed legs ::",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "faust (project moon)",
+   "prompt": "girl, faust (project moon), -0.7::project moon ::, white hair, blue eyes, large breasts, short hair",
+   "uc": "",
+   "enabled": false
+  },
+  {
+   "name": "",
+   "prompt": "boy, messy hair, short hair, black hair, topknot bun, 상투, colored sclera, white eyes, blue skin, colored skin, aged up, ghost, white korean clothes, leg wraps, white socks, baggy pants, straw sandle, white headband, -1::torn clothes, decoration, soul, japanese clothes, chinese clothes ::",
+   "uc": "",
+   "enabled": false
+  }
+ ],
+ "wildcards": {
+  "favorite_artist": [
+   "ayu (mog)",
+   "dayama",
+   "pray (furei)",
+   "ikeuchi tanuma"
+  ]
+ },
+ "resolutions": {
+  "NAI": [
+   "1024 x 1024",
+   "960 x 1088",
+   "896 x 1152",
+   "832 x 1216",
+   "1088 x 960",
+   "1152 x 896",
+   "1216 x 832"
+  ],
+  "WEBUI": [
+   "1024 x 1024",
+   "960 x 1088",
+   "896 x 1152",
+   "832 x 1216",
+   "1088 x 960",
+   "1152 x 896",
+   "1216 x 832"
+  ],
+  "COMFYUI": [
+   "1024 x 1024",
+   "960 x 1088",
+   "896 x 1152",
+   "832 x 1216",
+   "1088 x 960",
+   "1152 x 896",
+   "1216 x 832"
+  ]
+ }
+}

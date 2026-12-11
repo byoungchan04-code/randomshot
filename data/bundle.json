@@ -1,0 +1,13 @@
+{
+ "format": "randomshot-bundle",
+ "version": 1,
+ "pool": {
+  "file": "naia_pool.bin.gz",
+  "version": "b36a0608a557",
+  "bytes": 15685720
+ },
+ "settings": {
+  "file": "naia_settings.json",
+  "version": "c526aa9b103d"
+ }
+}

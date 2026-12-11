@@ -6,10 +6,12 @@ import {
   generateImage, fetchSubscription, randomSeed,
 } from './nai.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const STATE_KEY = 'rs.state.v1';
 const TOKEN_KEY = 'rs.token';
 const POOL_KEY = 'poolBlob';
+const POOL_SRC_KEY = 'poolSource'; // 'file' = 직접 불러옴, 그 밖 = 내장 풀 버전
+const BUNDLE_URL = 'data/bundle.json';
 const DEFAULT_RES_LIST = ['832x1216', '1216x832', '1024x1024', '896x1152', '1152x896', '960x1088', '1088x960'];
 const DEFAULT_NEGATIVE = 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, '
   + 'very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, '
@@ -102,7 +104,8 @@ const preset = () => S.presets.find((p) => p.name === S.active) || S.presets[0];
 
 // ---------------------------------------------------------------- 런타임
 let pool = null;
-let poolState = 'none'; // none | loading | ready | error
+let poolState = 'none'; // none | loading | downloading | ready | error
+let poolProgress = '';
 let filtered = new Uint32Array(0);
 let filterMissing = [];
 let busy = false;
@@ -223,6 +226,7 @@ async function importPoolFile(file) {
   try {
     const p = await Pool.fromBlob(file);
     await db.kvSet(POOL_KEY, file);
+    await db.kvSet(POOL_SRC_KEY, 'file');
     await db.requestPersistence();
     pool = p;
     poolState = 'ready';
@@ -233,6 +237,91 @@ async function importPoolFile(file) {
     toast(e.message, true);
   }
   render();
+}
+
+// ---------------------------------------------------------------- 내장 데이터
+// 앱과 함께 올라간 data/ 폴더의 풀과 NAIA 설정을 처음 실행 때(또는 새 버전이 올라왔을 때) 자동으로 들여온다.
+async function fetchBundleInfo() {
+  try {
+    const r = await fetch(BUNDLE_URL, { cache: 'no-store' });
+    if (!r.ok) return null;
+    const b = await r.json();
+    return b && b.format === 'randomshot-bundle' ? b : null;
+  } catch { return null; }
+}
+
+function poolProgressText() {
+  return `프롬프트 풀 받는 중… ${poolProgress}`;
+}
+
+function showPoolProgress() {
+  $$('[data-pool-progress]').forEach((el) => { el.textContent = poolProgressText(); });
+}
+
+async function downloadBundledPool(info) {
+  if (poolState === 'downloading' || poolState === 'loading') return;
+  const had = !!pool;
+  poolState = 'downloading';
+  poolProgress = '';
+  render();
+  try {
+    const r = await fetch(`data/${info.file}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const total = info.bytes || Number(r.headers.get('content-length')) || 0;
+    const chunks = [];
+    let got = 0;
+    if (r.body && r.body.getReader) {
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        poolProgress = total ? `${Math.min(99, Math.floor((got * 100) / total))}%` : `${(got / 1e6).toFixed(1)}MB`;
+        showPoolProgress();
+      }
+    } else {
+      chunks.push(new Uint8Array(await r.arrayBuffer()));
+    }
+    const blob = new Blob(chunks);
+    const p = await Pool.fromBlob(blob);
+    await db.kvSet(POOL_KEY, blob);
+    await db.kvSet(POOL_SRC_KEY, info.version);
+    await db.requestPersistence();
+    pool = p;
+    poolState = 'ready';
+    applyFilter();
+    toast(had ? `새 프롬프트 풀로 바꿨습니다 (${fmt(p.count)}개)` : `프롬프트 풀 ${fmt(p.count)}개를 받았습니다`);
+  } catch (e) {
+    console.error(e);
+    poolState = pool ? 'ready' : 'none';
+    toast(`프롬프트 풀을 받지 못했습니다: ${e.message}. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.`, true);
+  }
+  render();
+}
+
+async function applyBundle({ forcePool = false } = {}) {
+  const b = await fetchBundleInfo();
+  if (!b) return false;
+  if (b.settings && S.bundleSettings !== b.settings.version) {
+    try {
+      const r = await fetch(`data/${b.settings.file}`, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const msg = importNaiaSettings(await r.json());
+      S.bundleSettings = b.settings.version;
+      save();
+      toast(`NAIA 설정을 넣었습니다: ${msg.replace(/를 가져왔습니다$/, '')}`);
+      render();
+    } catch (e) {
+      console.warn('내장 설정을 넣지 못했습니다', e);
+    }
+  }
+  if (b.pool) {
+    const src = await db.kvGet(POOL_SRC_KEY);
+    const stale = pool && src && src !== 'file' && src !== b.pool.version;
+    if (forcePool || !pool || stale) await downloadBundledPool(b.pool);
+  }
+  return true;
 }
 
 function applyFilter() {
@@ -554,8 +643,10 @@ function onboardingHtml() {
     ${done ? '' : `<button class="btn small" type="button" data-goto="${tab}">열기</button>`}</div>`;
   return `<div class="card"><h2>처음 설정</h2>
     ${step(hasToken, 'NovelAI 영구 토큰 넣기', 'settings')}
-    ${step(!!pool, poolState === 'loading' ? '프롬프트 풀 읽는 중…' : '프롬프트 풀 파일(naia_pool.bin.gz) 불러오기', 'settings')}
-    <p class="hint">두 파일은 PC 의 <span class="kbd">tools/export_pool.py</span> 로 NAIA 데이터에서 만듭니다.</p></div>`;
+    ${poolState === 'downloading'
+    ? `<div class="switch-row"><span>⏳ <span data-pool-progress>${poolProgressText()}</span></span></div>`
+    : step(!!pool, pool ? `프롬프트 풀 ${fmt(pool.count)}개 준비됨` : poolState === 'loading' ? '프롬프트 풀 읽는 중…' : '프롬프트 풀 받기', 'settings')}
+    <p class="hint">프롬프트 풀(약 16MB)과 NAIA 프리셋은 앱에 들어 있어 처음 한 번 자동으로 받습니다. 토큰만 넣으면 됩니다.</p></div>`;
 }
 
 function renderStage() {
@@ -623,7 +714,7 @@ function updatePromptCard() {
 
 function poolCountText() {
   if (poolState === 'loading') return '풀 읽는 중…';
-  if (!pool) return '풀 없음';
+  if (!pool) return poolState === 'downloading' ? '풀 받는 중…' : '풀 없음';
   return `${fmt(filtered.length)} / ${fmt(pool.count)}`;
 }
 
@@ -1210,9 +1301,11 @@ function renderSettings() {
 
     <div class="card stack"><h2>데이터</h2>
       <div>${info ? `<b>프롬프트 풀</b> ${fmt(info.count)}개 · 태그 ${fmt(info.tags)} · 캐릭터 ${fmt(info.characters)} · 작가 ${fmt(info.artists)}<br><span class="hint">만든 날 ${esc(info.created)}</span>`
-        : poolState === 'loading' ? '프롬프트 풀 읽는 중…' : '<b>프롬프트 풀 없음</b>'}</div>
+        : poolState === 'loading' ? '프롬프트 풀 읽는 중…' : '<b>프롬프트 풀 없음</b>'}
+        ${poolState === 'downloading' ? `<br><span class="hint" data-pool-progress>${poolProgressText()}</span>` : ''}</div>
       <div class="row">
-        <label class="btn primary" for="poolFile">풀 파일 불러오기</label>
+        <button class="btn primary" type="button" id="poolBundle" ${poolState === 'downloading' ? 'disabled' : ''}>내장 풀 다시 받기</button>
+        <label class="btn" for="poolFile">풀 파일 불러오기</label>
         <input type="file" id="poolFile" hidden>
         <button class="btn danger" type="button" id="poolDel" ${info ? '' : 'disabled'}>풀 삭제</button>
       </div>
@@ -1220,7 +1313,7 @@ function renderSettings() {
         <label class="btn" for="naiaFile">NAIA 설정 가져오기</label>
         <input type="file" id="naiaFile" accept=".json,application/json" hidden>
       </div>
-      <p class="hint">naia_settings.json: NAIA 프리셋 · 캐릭터 슬롯 · 와일드카드를 이 앱으로 옮깁니다(같은 이름의 프리셋은 덮어씀).</p>
+      <p class="hint">NAIA 프리셋 · 캐릭터 슬롯 · 와일드카드는 앱에 들어 있어 자동으로 들어옵니다. 다른 naia_settings.json 을 직접 가져올 수도 있습니다(같은 이름의 프리셋은 덮어씀).</p>
       <div class="row">
         <button class="btn" type="button" id="backupOut">앱 설정 내보내기</button>
         <label class="btn" for="backupIn">앱 설정 가져오기</label>
@@ -1288,9 +1381,14 @@ function renderSettings() {
 
   // 데이터
   $('#poolFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importPoolFile(f); });
+  $('#poolBundle').addEventListener('click', async () => {
+    if (pool && !confirm('앱에 들어 있는 프롬프트 풀(약 16MB)을 다시 받아 지금 풀을 바꿀까요?')) return;
+    if (!(await applyBundle({ forcePool: true }))) toast('내장 풀을 찾지 못했습니다. 인터넷 연결을 확인하세요.', true);
+  });
   $('#poolDel').addEventListener('click', async () => {
-    if (!confirm('휴대폰에 저장된 프롬프트 풀을 지울까요? 다시 쓰려면 파일을 또 불러와야 합니다.')) return;
+    if (!confirm('휴대폰에 저장된 프롬프트 풀을 지울까요? 다음에 앱을 열면 내장 풀을 다시 받습니다.')) return;
     await db.kvDel(POOL_KEY);
+    await db.kvDel(POOL_SRC_KEY);
     pool = null;
     poolState = 'none';
     filtered = new Uint32Array(0);
@@ -1415,4 +1513,4 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 
 switchTab('generate');
 refreshUsage(true);
-loadPoolFromDb();
+loadPoolFromDb().then(() => applyBundle());

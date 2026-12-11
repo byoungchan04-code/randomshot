@@ -1,5 +1,5 @@
 // 앱 화면 파일만 캐시한다. NovelAI 요청(다른 도메인)은 건드리지 않는다.
-const CACHE = 'randomshot-v1.0.0';
+const CACHE = 'randomshot-v1.1.0';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/pool.js', 'js/prompt.js', 'js/nai.js',
@@ -20,7 +20,10 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  // 내장 데이터(풀 16MB 등)는 앱이 IndexedDB 에 따로 저장하므로 캐시에 또 담지 않는다.
+  if (url.pathname.includes('/data/')) return;
   // 캐시를 먼저 주고, 뒤에서 새 버전을 받아 둔다(다음 실행 때 반영).
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
