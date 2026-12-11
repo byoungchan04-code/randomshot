@@ -1,0 +1,16 @@
+{
+  "name": "RandomShot",
+  "short_name": "RandomShot",
+  "description": "Danbooru 프롬프트 풀로 NovelAI 이미지를 랜덤 생성하는 개인용 앱",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111317",
+  "theme_color": "#111317",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
