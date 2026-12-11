@@ -1,9 +1,9 @@
 // 앱 화면 파일만 캐시한다. NovelAI 요청(다른 도메인)은 건드리지 않는다.
-const CACHE = 'randomshot-v1.2.0';
+const CACHE = 'randomshot-v1.3.0';
 const DATA_CACHE = 'randomshot-data';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/app.js', 'js/db.js', 'js/pool.js', 'js/prompt.js', 'js/nai.js', 'js/artists.js', 'js/style.js', 'js/designer.js', 'js/charthumbs.js',
+  'js/app.js', 'js/db.js', 'js/pool.js', 'js/prompt.js', 'js/nai.js', 'js/artists.js', 'js/style.js', 'js/designer.js', 'js/charthumbs.js', 'js/composer.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

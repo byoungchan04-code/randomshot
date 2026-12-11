@@ -3,6 +3,7 @@
 // 고른 그림은 그 캐릭터의 썸네일이 된다.
 import { splitPromptKeepGroups } from './prompt.js';
 import { setOwnThumb, shrinkForThumb, ownUrl } from './charthumbs.js';
+import * as A from './artists.js';
 
 let ctx = null;
 let partsPromise = null;
@@ -11,11 +12,61 @@ const thumbCache = new Map(); // part key -> Promise<{tag: base64}>
 const GENDERS = [['girl', '여자'], ['boy', '남자'], ['other', '기타']];
 const GENDER_TAGS = new Set(['girl', 'boy', 'other', '1girl', '1boy', '1other']);
 const RES = [['standard', '표준'], ['high', '고해상도'], ['ultra', '초고해상도']];
-const STYLES = [['naia', 'NAIA 기본'], ['preset', '프리셋 그림체']];
 const MAX_CANDS = 8;
 const NEG_RE = /^-(?:\d+\.?\d*|\.\d+)::([\s\S]*?)::$/;
 
 export function initDesigner(c) { ctx = c; }
+
+// ---------------------------------------------------------------- 시험 생성의 그림체 · 작가
+// src: none = NAIA 틀(작가 없음) · preset = 지금 프리셋(모델 · 선행 프롬프트 그대로)
+//      mix = 그림체 탭 '지금 조합' · saved:<이름> = 저장된 조합 · text = 직접 적은 작가 태그
+// preset 이 아니면 NAIA 캐릭터 제작 틀(V5 Full Medium)에 작가 태그를 앞에 붙인다.
+function artState() {
+  const S = ctx.S;
+  if (!S.designArt || typeof S.designArt !== 'object') S.designArt = { src: S.designStyle === 'preset' ? 'preset' : 'none', text: '' };
+  if (typeof S.designArt.text !== 'string') S.designArt.text = '';
+  return S.designArt;
+}
+
+function savedMix(name) { return (ctx.S.mixes || []).find((m) => m.name === name) || null; }
+const onCount = (artists) => (artists || []).filter((a) => a.on !== false && a.name).length;
+
+function artOptions() {
+  const S = ctx.S;
+  const opts = [['none', 'NAIA 기본 (작가 없음)'], ['preset', `프리셋 '${ctx.preset().name}' 그대로 (모델 · 작가)`]];
+  const n = onCount(S.mix?.artists);
+  opts.push(['mix', `그림체 탭 '지금 조합' (${n ? `${n}명` : '비어 있음'})`]);
+  for (const m of S.mixes || []) opts.push([`saved:${m.name}`, `저장된 조합 '${m.name}' (${onCount(m.artists)}명)`]);
+  opts.push(['text', '직접 적기']);
+  return opts;
+}
+
+/** NAIA 틀 앞에 붙일 작가 태그. preset · none 은 빈 글. */
+export function artText(src = artState().src) {
+  if (src === 'mix') return A.mixToText(ctx.S.mix?.artists || []);
+  if (src.startsWith('saved:')) return A.mixToText(savedMix(src.slice(6))?.artists || []);
+  if (src === 'text') return artState().text.trim().replace(/,\s*$/, '');
+  return '';
+}
+
+/** 썸네일로 보여 줄 작가 이름들. */
+function artNames(src, isArtist) {
+  const text = src === 'preset' ? (ctx.preset().prefix || '') : artText(src);
+  const names = [];
+  for (const p of A.parseArtistPieces(text, isArtist)) if (p.artists) for (const a of p.artists) if (!names.includes(a.name)) names.push(a.name);
+  return names;
+}
+
+let artIdx = null;
+async function artIndexes() {
+  if (!artIdx) {
+    const ver = (m) => ctx.bundle()?.artists?.[m]?.version || '';
+    artIdx = Promise.all([A.loadIndex('v5', ver('v5')), A.loadIndex('v45', ver('v45')).catch(() => null)])
+      .then(([v5, v45]) => ({ v5, v45 }));
+    artIdx.catch(() => { artIdx = null; });
+  }
+  return artIdx;
+}
 
 const esc = (s) => ctx.esc(s);
 const $ = (sel, root) => ctx.$(sel, root);
@@ -125,11 +176,14 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
       <div class="dz-preview">
         <div class="dz-stage" id="dzStage" role="button" tabindex="0" aria-label="크게 보기"></div>
         <div class="dz-cands" id="dzCands"></div>
-        <div class="row dz-opts">${RES.map(([k, l]) => `<button type="button" class="toggle small ${(S.designRes || 'standard') === k ? 'on' : ''}" data-res="${k}">${l}</button>`).join('')}</div>
         <div class="row dz-opts between">
-          <div class="row" style="gap:6px">${STYLES.map(([k, l]) => `<button type="button" class="toggle small ${(S.designStyle || 'naia') === k ? 'on' : ''}" data-style="${k}">${l}</button>`).join('')}</div>
+          <div class="row" style="gap:6px">${RES.map(([k, l]) => `<button type="button" class="toggle small ${(S.designRes || 'standard') === k ? 'on' : ''}" data-res="${k}">${l}</button>`).join('')}</div>
           <label class="dz-check"><input type="checkbox" id="dzLock" disabled> 시드 고정 <span class="kbd" id="dzSeed" hidden></span></label>
         </div>
+        <label class="field dz-artsel"><span>그림체 · 작가</span>
+          <select id="dzArt">${artOptions().map(([k, l]) => `<option value="${esc(k)}" ${artState().src === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <textarea id="dzArtText" rows="2" spellcheck="false" placeholder="예: artist:kagemichi, 0.5::artist:crote ::" ${artState().src === 'text' ? '' : 'hidden'}>${esc(artState().text)}</textarea>
+        <div class="dz-arts" id="dzArts"></div>
         <p class="hint" id="dzSpec" style="margin:6px 0 0"></p>
       </div>
       <div class="row between" style="margin-top:14px">
@@ -158,9 +212,32 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
   const body = $('#dzBody', el);
 
   // ------------------------------------------------ 미리보기
+  const styleNow = () => (artState().src === 'preset' ? 'preset' : 'naia');
   const paintSpec = () => {
-    const spec = ctx.designSpec(S.designStyle || 'naia', S.designRes || 'standard');
-    $('#dzSpec', el).textContent = `${spec.label} · ${spec.width}×${spec.height} · ${spec.cost}`;
+    const spec = ctx.designSpec(styleNow(), S.designRes || 'standard');
+    const n = styleNow() === 'naia' && artText() ? A.parseArtistPieces(artText()).filter((p) => p.artists).reduce((s, p) => s + p.artists.length, 0) : 0;
+    $('#dzSpec', el).textContent = `${spec.label}${n ? ` + 작가 ${n}명` : ''} · ${spec.width}×${spec.height} · ${spec.cost}`;
+  };
+  let artToken = 0;
+  const paintArts = async () => {
+    const box = $('#dzArts', el);
+    const src = artState().src;
+    const token = ++artToken;
+    if (src === 'none') { box.innerHTML = '<p class="hint" style="margin:6px 0 0">NAIA 캐릭터 제작과 같이 작가 없이 그립니다.</p>'; return; }
+    let ix = null;
+    try { ix = await artIndexes(); } catch { /* 이름만 */ }
+    if (token !== artToken || el.hidden) return;
+    const isArtist = (n) => !!ix && (ix.v5.byName.has(n) || (ix.v45 && ix.v45.byName.has(n)));
+    const names = artNames(src, isArtist);
+    if (!names.length) {
+      box.innerHTML = `<p class="hint" style="margin:6px 0 0">${src === 'text' ? '위 칸에 작가 태그를 적으세요(artist:이름).' : src === 'preset' ? '이 프리셋의 선행 프롬프트에는 작가가 없습니다.' : '이 조합은 비어 있습니다. 그림체 탭에서 작가를 더하세요.'}</p>`;
+      return;
+    }
+    box.innerHTML = `<div class="dz-artrow">${names.map((n) => `<div class="dz-art"><span class="mthumb" data-artist="${esc(n)}"><img alt=""></span><span class="nm">${esc(n)}</span></div>`).join('')}</div>`;
+    if (ix) {
+      const fallback = (name) => { const row = ix.v45 && A.entryOf(ix.v45, name); return row ? { idx: ix.v45, row } : null; };
+      $$('[data-artist]', box).forEach((t) => A.loadTile(t, ix.v5, { fallback }));
+    }
   };
   const secs = () => Math.floor((Date.now() - genStart) / 1000);
   const paintStage = () => {
@@ -213,7 +290,7 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     paintStage();
     genTimer = setInterval(paintGo, 500);
     try {
-      const { blob, meta } = await ctx.generateDesign({ prompt, gender: st.gender, style: S.designStyle || 'naia',
+      const { blob, meta } = await ctx.generateDesign({ prompt, gender: st.gender, style: styleNow(), artists: styleNow() === 'naia' ? artText() : '',
         res: S.designRes || 'standard', seed: seedLock ? lockedSeed : null });
       if (el.hidden) return; // 그사이 닫혔다(생성 기록에는 남아 있다)
       cands.unshift({ blob, url: URL.createObjectURL(blob), seed: meta.seed, prompt });
@@ -389,12 +466,21 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     $$('[data-res]', el).forEach((x) => x.classList.toggle('on', x === b));
     paintSpec();
   }));
-  $$('[data-style]', el).forEach((b) => b.addEventListener('click', () => {
-    S.designStyle = b.dataset.style;
+  $('#dzArt', el).addEventListener('change', (e) => {
+    artState().src = e.target.value;
+    S.designStyle = styleNow();
     ctx.save();
-    $$('[data-style]', el).forEach((x) => x.classList.toggle('on', x === b));
+    $('#dzArtText', el).hidden = e.target.value !== 'text';
     paintSpec();
-  }));
+    paintArts();
+  });
+  let artTimer = null;
+  $('#dzArtText', el).addEventListener('input', (e) => {
+    artState().text = e.target.value;
+    ctx.save();
+    clearTimeout(artTimer);
+    artTimer = setTimeout(() => { paintSpec(); paintArts(); }, 300);
+  });
   $('#dzLock', el).addEventListener('change', (e) => {
     seedLock = e.target.checked;
     lockedSeed = seedLock ? (cands[picked]?.seed || lockedSeed) : null;
@@ -426,7 +512,10 @@ export async function openDesigner(slotIndex = null, onDone = () => {}) {
     timer = setTimeout(() => { q = e.target.value.trim(); renderParts(); }, 160);
   });
 
+  if (artState().src.startsWith('saved:') && !savedMix(artState().src.slice(6))) artState().src = 'none'; // 지운 조합
+  $('#dzArt', el).value = artState().src;
   paintSpec();
+  paintArts();
   paintStage();
   paintSeed();
   paintGo();

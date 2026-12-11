@@ -1,6 +1,6 @@
 import * as db from './db.js';
 import { Pool } from './pool.js';
-import { PE_OPTIONS, refineRow, assemble, splitList } from './prompt.js';
+import { PE_OPTIONS, refineRow, assemble, splitList, expandWildcards, cleanPrompt } from './prompt.js';
 import {
   MODELS, SAMPLERS, SCHEDULERS, normalizeModelKey, isV5, effectiveParams, costHint, buildPayload,
   generateImage, fetchSubscription, randomSeed,
@@ -8,8 +8,12 @@ import {
 import { initStyle, renderStyle } from './style.js';
 import { initDesigner, openDesigner } from './designer.js';
 import { initCharThumbs, fillSlotThumb, fillResultThumbs, openCharThumb, removeOwnThumb } from './charthumbs.js';
+import {
+  initComposer, openComposer, renderComposeCard, composeBody, rerollCompose, loadScene, compose, hasRandom,
+  isEmpty as composeEmpty,
+} from './composer.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const STATE_KEY = 'rs.state.v1';
 const TOKEN_KEY = 'rs.token';
 const POOL_KEY = 'poolBlob';
@@ -61,6 +65,7 @@ function defaultState() {
     gen: {
       res: '832x1216', resList: [...DEFAULT_RES_LIST], rndRes: false, autoRes: false, seedFixed: false, seed: 0,
       auto: false, promptFixed: false, autoDelay: 2, autoMax: 0, keepAwake: true, autoDownload: false, mock: false,
+      mode: 'random', // random = 풀에서 꺼냄 · compose = 직접 조합
     },
     current: { row: null, body: '', source: [], removed: [], rating: '', size: null },
     last: null,
@@ -168,6 +173,7 @@ function closeModal(fromPop = false) {
   if (kind === 'sheet') { $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true; $('#sheet').innerHTML = ''; }
   if (kind === 'viewer') { $('#viewer').hidden = true; $('#viewer').innerHTML = ''; }
   if (kind === 'designer') { $('#designer').hidden = true; $('#designer').innerHTML = ''; }
+  if (kind === 'composer') { $('#composer').hidden = true; $('#composer').innerHTML = ''; }
   if (!fromPop) history.back();
 }
 window.addEventListener('popstate', () => {
@@ -271,7 +277,7 @@ async function fetchBundleInfo() {
 async function pruneDataCache(b) {
   try {
     if (!('caches' in window) || !(await caches.has('randomshot-data'))) return;
-    const keep = new Set([b.designer?.version, b.artists?.v5?.version, b.artists?.v45?.version, b.chars?.version].filter(Boolean));
+    const keep = new Set([b.designer?.version, b.scene?.version, b.artists?.v5?.version, b.artists?.v45?.version, b.chars?.version].filter(Boolean));
     if (!keep.size) return;
     const cache = await caches.open('randomshot-data');
     for (const req of await cache.keys()) {
@@ -372,6 +378,27 @@ function normalizeTag(t) {
 }
 
 // ---------------------------------------------------------------- 랜덤 · 생성
+function isCompose() { return S.gen.mode === 'compose'; }
+
+/** 지금 생성에 쓸 본문. 직접 조합이면 조합에서, 아니면 랜덤(또는 직접 적은) 본문. */
+function bodyNow() {
+  if (isCompose()) return { body: composeBody(), source: [] };
+  return { body: S.current.body, source: S.current.source || [] };
+}
+
+/** 🎲 버튼: 랜덤이면 풀에서 하나, 직접 조합이면 🎲 분류를 다시 뽑는다. */
+async function nextPrompt(silent = false) {
+  if (!isCompose()) return doRandom(silent);
+  if (composeEmpty()) {
+    if (!silent) toast('조합이 비어 있습니다. 조합 편집에서 태그를 고르세요', true);
+    return false;
+  }
+  await rerollCompose();
+  if (!silent && !hasRandom()) toast('🎲 를 켠 분류가 없어 조합이 그대로입니다');
+  if (currentTab === 'generate') updatePromptCard();
+  return true;
+}
+
 function doRandom(silent = false) {
   if (!pool) {
     if (!silent) toast('먼저 설정 > 데이터에서 프롬프트 풀을 불러오세요', true);
@@ -440,10 +467,12 @@ async function generateOnce() {
     return { ok: false, fatal: true };
   }
   const p = preset();
-  const built = assemble({ preset: p, body: S.current.body, source: S.current.source || [], characters: S.characters,
+  if (isCompose()) await loadScene().catch(() => {}); // 🎲 분류가 '전체에서 하나'를 뽑으려면 목록이 있어야 한다
+  const { body, source } = bodyNow();
+  const built = assemble({ preset: p, body, source, characters: S.characters,
     useCharacters: S.useCharacters, wildcards: S.wildcards, expand: true });
   if (!built.prompt.trim()) {
-    toast('프롬프트가 비어 있습니다. 랜덤을 누르거나 본문을 적어주세요', true);
+    toast(isCompose() ? '프롬프트가 비어 있습니다. 조합 편집에서 태그를 고르세요' : '프롬프트가 비어 있습니다. 랜덤을 누르거나 본문을 적어주세요', true);
     return { ok: false, fatal: true };
   }
   const [width, height] = resolveResolution();
@@ -459,7 +488,7 @@ async function generateOnce() {
       time: Date.now(), prompt: built.prompt, negative: sent.negative_prompt, characters: built.characters,
       model: normalizeModelKey(p.model), width: sent.width, height: sent.height, seed, steps: sent.steps,
       cfg: sent.scale, rescale: sent.cfg_rescale, sampler: sent.sampler, scheduler: sent.noise_schedule,
-      body: S.current.body, source: S.current.source || [], preset: p.name, mock: !!S.gen.mock,
+      body, source, preset: p.name, mock: !!S.gen.mock, ...(isCompose() ? { compose: true } : {}),
     };
     S.gen.seed = seed;
     S.last = { seed, width: sent.width, height: sent.height, model: meta.model };
@@ -480,7 +509,7 @@ async function generateOnce() {
 }
 
 // ---------------------------------------------------------------- 캐릭터 디자인의 시험 생성
-// 'naia' = NAIA 캐릭터 제작 V5 와 같은 틀(V5 Full Medium · CFG 5 · 전신 · 투명 배경, 작가 없음).
+// 'naia' = NAIA 캐릭터 제작 V5 와 같은 틀(V5 Full Medium · CFG 5 · 전신 · 투명 배경). artists 가 있으면 앞에 붙인다.
 // 'preset' = 지금 프리셋(모델 · 선행 프롬프트의 작가 · 샘플러)으로 같은 캐릭터를 그린다.
 const DESIGN_TEMPLATE = '{count}, -1::artist collaboration ::, {pose}, year 2024, masterpiece, very aesthetic, '
   + 'high complexity, -0.25::low complexity, detailed background, sepia, muted color ::, '
@@ -502,7 +531,7 @@ function designSpec(style, res) {
   return { ...e, label: 'V5 Full Medium · NAIA 캐릭터 제작 틀', cost: width * height > 1048576 ? 'Anlas 소모(큰 해상도)' : costHint(e).text };
 }
 
-async function generateDesign({ prompt: charPrompt, gender = 'girl', style = 'naia', res = 'standard', seed = null }) {
+async function generateDesign({ prompt: charPrompt, gender = 'girl', style = 'naia', artists = '', res = 'standard', seed = null }) {
   const token = getToken();
   if (!token && !S.gen.mock) throw new Error('설정에서 NovelAI 영구 토큰을 먼저 넣어주세요');
   if (busy) throw new Error('지금 다른 그림을 생성 중입니다');
@@ -518,7 +547,9 @@ async function generateDesign({ prompt: charPrompt, gender = 'girl', style = 'na
     built = assemble({ preset: p, body, source: [], characters: v3 ? [] : [{ prompt: charPrompt, uc: '', enabled: true }],
       useCharacters: !v3, wildcards: S.wildcards, expand: true });
   } else {
-    built = { prompt: DESIGN_TEMPLATE.replace('{count}', count).replace('{pose}', DESIGN_POSE), negative: '',
+    const art = cleanPrompt(expandWildcards(artists || '', S.wildcards || {}));
+    if (art) presetName = '캐릭터 디자인 · 작가 지정';
+    built = { prompt: [art, DESIGN_TEMPLATE.replace('{count}', count).replace('{pose}', DESIGN_POSE)].filter(Boolean).join(', '), negative: '',
       characters: [{ prompt: charPrompt, uc: '' }] };
   }
   const useSeed = Number(seed) > 0 ? Number(seed) : randomSeed();
@@ -557,10 +588,13 @@ async function startAuto() {
   autoDone = 0;
   renderActionBar();
   await acquireWakeLock();
-  let useCurrent = !!S.current.body;
+  let useCurrent = isCompose() ? !composeEmpty() : !!S.current.body;
   let fails = 0;
   while (autoRunning) {
-    if (!useCurrent && !S.gen.promptFixed && !doRandom(true)) break;
+    if (!useCurrent && !S.gen.promptFixed && !(await nextPrompt(true))) {
+      if (isCompose()) toast('조합이 비어 있습니다. 조합 편집에서 태그를 고르세요', true);
+      break;
+    }
     useCurrent = false;
     const r = await generateOnce();
     if (r.ok) {
@@ -772,17 +806,105 @@ function renderGenMeta() {
     <span class="pill">오늘 ${fmt(today)}장</span>`;
 }
 
+const MODE_SEG = () => `<div class="row mode-seg">
+    <button type="button" class="toggle ${isCompose() ? '' : 'on'}" data-mode="random">🎲 랜덤 풀</button>
+    <button type="button" class="toggle ${isCompose() ? 'on' : ''}" data-mode="compose">🧩 직접 조합</button></div>`;
+
+function bindModeSeg(card) {
+  $$('[data-mode]', card).forEach((b) => b.addEventListener('click', async () => {
+    if (S.gen.mode === b.dataset.mode) return;
+    S.gen.mode = b.dataset.mode;
+    save();
+    if (isCompose()) loadScene().catch(() => {});
+    updatePromptCard();
+    renderActionBar();
+  }));
+}
+
+function openComposeEditor() {
+  openComposer((gen) => {
+    if (currentTab !== 'generate') return;
+    updatePromptCard();
+    renderCharCard();
+    if (gen) {
+      if (S.gen.auto) startAuto(); else if (!busy) generateOnce();
+    }
+  });
+}
+
+function renderComposePromptCard(card) {
+  const scenes = S.scenes || [];
+  card.innerHTML = `${MODE_SEG()}
+    <div class="row between" style="margin-top:10px"><h2 style="margin:0">직접 조합</h2>
+      <button class="btn small primary" type="button" id="composeEdit">🧩 조합 편집</button></div>
+    <div class="dz-sel" id="composeSummary" style="margin-top:8px"><div class="hint">읽는 중…</div></div>
+    <div class="mono" id="composeBody" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:8px;gap:6px">
+      <button class="btn small" type="button" id="sceneSave">조합 저장</button>
+      <button class="btn small" type="button" id="sceneLoad">저장된 조합 (${scenes.length})</button>
+    </div>
+    <p class="hint">랜덤 풀 대신 고른 태그로 그립니다. 선행 · 후행 프롬프트와 캐릭터는 그대로 붙습니다.</p>`;
+  bindModeSeg(card);
+  renderComposeCard(card, { onChange: updatePreview, onOpen: openComposeEditor });
+  $('#sceneSave', card).addEventListener('click', () => {
+    const c = compose();
+    if (composeEmpty()) { toast('조합이 비어 있습니다', true); return; }
+    const name = (prompt('조합 이름', '새 장면') || '').trim();
+    if (!name) return;
+    S.scenes = (S.scenes || []).filter((x) => x.name !== name);
+    S.scenes.unshift({ name, time: Date.now(), compose: JSON.parse(JSON.stringify({ sel: c.sel, rand: c.rand, extra: c.extra, count: c.count })) });
+    save();
+    updatePromptCard();
+    toast(`'${name}' 으로 저장했습니다`);
+  });
+  $('#sceneLoad', card).addEventListener('click', openSavedScenes);
+}
+
+function openSavedScenes() {
+  const list = S.scenes || [];
+  const sum = (x) => {
+    const tags = Object.values(x.compose.sel || {}).flat();
+    return [x.compose.count && x.compose.count !== 'auto' ? x.compose.count : '', ...tags, x.compose.extra].filter(Boolean).join(', ');
+  };
+  openSheet(`
+    <h3>저장된 조합</h3>
+    <div>${list.map((x, i) => `<div class="result-item"><div class="grow"><div class="name">${esc(x.name)}</div>
+      <div class="sub">${esc(sum(x)) || '(🎲 만)'}</div></div>
+      <div class="col"><button class="btn small" type="button" data-load="${i}">불러오기</button>
+      <button class="btn small danger" type="button" data-del="${i}">삭제</button></div></div>`).join('') || '<div class="empty">저장된 조합이 없습니다</div>'}</div>
+    <div class="row" style="margin-top:12px"><button class="btn" type="button" id="ssClose">닫기</button></div>`, (sheet) => {
+    $$('[data-load]', sheet).forEach((b) => b.addEventListener('click', () => {
+      const x = list[Number(b.dataset.load)];
+      Object.assign(compose(), JSON.parse(JSON.stringify(x.compose)), { rolled: {} });
+      save();
+      closeModal();
+      updatePromptCard();
+      toast(`'${x.name}' 을 불러왔습니다`);
+    }));
+    $$('[data-del]', sheet).forEach((b) => b.addEventListener('click', () => {
+      const x = list[Number(b.dataset.del)];
+      if (!confirm(`'${x.name}' 조합을 지울까요?`)) return;
+      S.scenes = list.filter((y) => y !== x);
+      save();
+      closeModal();
+      updatePromptCard();
+    }));
+    $('#ssClose', sheet).addEventListener('click', () => closeModal());
+  });
+}
+
 function updatePromptCard() {
   const card = $('#promptCard');
   if (!card) return;
+  if (isCompose()) { renderComposePromptCard(card); return; }
   const c = S.current;
   const removed = c.removed || [];
   const ratingName = (RATING_INFO.find((r) => r[0] === c.rating) || [])[2] || '';
   const orig = c.orig || {};
   const origBits = [orig.character && `캐릭터 ${orig.character}`, orig.artist && `작가 ${orig.artist}`,
     orig.copyright && `작품 ${orig.copyright}`].filter(Boolean);
-  card.innerHTML = `
-    <div class="row between">
+  card.innerHTML = `${MODE_SEG()}
+    <div class="row between" style="margin-top:10px">
       <h2 style="margin:0">랜덤 프롬프트 <small id="poolCount">${poolCountText()}</small></h2>
       ${c.rating ? `<span class="pill">${esc(c.rating.toUpperCase())} ${esc(ratingName)}</span>` : ''}
     </div>
@@ -792,6 +914,7 @@ function updatePromptCard() {
     ${removed.length ? `<details style="margin-top:8px"><summary class="hint">걸러진 태그 ${removed.length}개 (눌러서 되돌리기)</summary>
       <div class="chipbox" style="margin-top:8px">${removed.map((t, i) => `<button type="button" class="chip removed" data-restore="${i}">${esc(t)}</button>`).join('')}</div>
     </details>` : ''}`;
+  bindModeSeg(card);
   $('#bodyText').addEventListener('input', (e) => {
     S.current.body = e.target.value;
     save();
@@ -844,7 +967,8 @@ function charLabel(c) {
 }
 
 function buildPreview() {
-  return assemble({ preset: preset(), body: S.current.body, source: S.current.source || [], characters: S.characters,
+  const { body, source } = bodyNow();
+  return assemble({ preset: preset(), body, source, characters: S.characters,
     useCharacters: S.useCharacters, wildcards: S.wildcards, expand: false });
 }
 
@@ -874,7 +998,7 @@ function renderActionBar() {
       ${chip('rndRes', '랜덤 해상도')}${chip('autoRes', '원본 비율')}
     </div>
     <div class="main">
-      <button class="btn" type="button" id="btnRandom" ${autoRunning ? 'disabled' : ''}>🎲 랜덤</button>
+      <button class="btn" type="button" id="btnRandom" ${autoRunning ? 'disabled' : ''}>${isCompose() ? '🎲 다시 뽑기' : '🎲 랜덤'}</button>
       ${mainBtn}
     </div></div>`;
   $$('[data-gk]', bar).forEach((b) => b.addEventListener('click', () => {
@@ -885,7 +1009,7 @@ function renderActionBar() {
     renderActionBar();
     renderGenMeta();
   }));
-  $('#btnRandom').addEventListener('click', () => doRandom());
+  $('#btnRandom').addEventListener('click', () => nextPrompt());
   const gen = $('#btnGen');
   if (gen) gen.addEventListener('click', () => (g.auto ? startAuto() : generateOnce()));
   const stop = $('#btnStop');
@@ -1377,6 +1501,7 @@ function openViewer({ blob, url, meta, id, revoke }) {
   $('#vShare', el).addEventListener('click', () => shareBlob(blob, name));
   $('#vReuse', el).addEventListener('click', () => {
     S.current = { row: null, body: m.body || '', source: m.source || [], removed: [], rating: '', size: [m.width, m.height] };
+    S.gen.mode = 'random'; // 기록의 본문은 랜덤 칸에 넣는다(직접 조합은 그대로 남는다)
     S.gen.seed = m.seed;
     save();
     closeModal();
@@ -1659,6 +1784,7 @@ const ctx = {
 initStyle(ctx);
 initDesigner(ctx);
 initCharThumbs(ctx);
+initComposer(ctx);
 
 $$('.tabbar button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -1673,4 +1799,4 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 
 switchTab('generate');
 refreshUsage(true);
-loadPoolFromDb().then(() => applyBundle());
+loadPoolFromDb().then(() => applyBundle()).then(() => { if (isCompose()) loadScene().catch(() => {}); });

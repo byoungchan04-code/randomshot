@@ -313,3 +313,23 @@ details.card[open] summary { margin-bottom: 10px; }
 .pager .pg-now { flex: 1; max-width: 150px; font-variant-numeric: tabular-nums; }
 .atile[data-alt]::after { content: attr(data-alt) ' 견본'; position: absolute; top: 40px; right: 4px; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.72); color: #ffd28a; font-size: 10px; pointer-events: none; }
 .mthumb[data-alt]::after { content: attr(data-alt); position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.72); color: #ffd28a; font-size: 9.5px; line-height: 15px; text-align: center; }
+
+/* 직접 조합 */
+.mode-seg { gap: 6px; }
+.mode-seg .toggle { flex: 1; justify-content: center; }
+.cp-count { gap: 6px; flex-wrap: wrap; }
+.cp-tools { margin-top: 10px; gap: 8px; }
+.dz-selrow .lb.linkish { background: none; border: 0; padding: 5px 0 0; text-align: left; font: inherit; font-size: 12px; font-weight: 700; color: var(--muted); }
+.chip.rand { border-style: dashed; color: var(--accent); }
+.chip.picked { border-color: var(--accent); color: var(--accent); }
+#composeBody:empty { display: none; }
+.dz-bar #cpGo { flex: 1; min-height: 46px; font-size: 15px; }
+
+/* 캐릭터 디자인: 그림체 · 작가 */
+.dz-artsel { margin-top: 10px; }
+.dz-artsel select { width: 100%; }
+#dzArtText { margin-top: 6px; }
+.dz-artrow { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; scrollbar-width: none; }
+.dz-art { flex: none; width: 58px; text-align: center; }
+.dz-art .mthumb { width: 58px; height: 58px; display: block; }
+.dz-art .nm { display: block; font-size: 10px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
