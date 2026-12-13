@@ -366,6 +366,14 @@ details.card[open] summary { margin-bottom: 10px; }
 .st-tile.busy .st-img { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 12px; }
 #stSeed.muted { opacity: .6; }
 .st-edit { margin-top: 8px; }
+/* 저장된 조합 썸네일 (빠른 테스트 그림 832×1216) */
+.mix-item { align-items: center; }
+.mixthumb { flex: none; width: 52px; aspect-ratio: 832 / 1216; border-radius: 8px; overflow: hidden; padding: 0; border: 0; background: var(--surface-2); position: relative; display: block; }
+.mixthumb.lg { width: 96px; }
+.mixthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mixthumb img:not([src]) { display: none; }
+.mixthumb.noimg::before { content: '없음'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 10px; }
+.mix-big { aspect-ratio: 832 / 1216; max-height: 60dvh; }
 
 /* 지금 프롬프트의 작가 보기 */
 .peek-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 8px; margin-top: 8px; max-height: 58dvh; overflow-y: auto; }

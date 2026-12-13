@@ -5,7 +5,7 @@ import {
   MODELS, SAMPLERS, SCHEDULERS, normalizeModelKey, isV5, effectiveParams, costHint, buildPayload,
   generateImage, fetchSubscription, randomSeed,
 } from './nai.js';
-import { initStyle, renderStyle, restoreStyleTest, openPromptArtists, countPromptArtists, styleBusyChanged } from './style.js';
+import { initStyle, renderStyle, restoreStyleTest, pickMixForThumb, openPromptArtists, countPromptArtists, styleBusyChanged } from './style.js';
 import { initDesigner, openDesigner, openBgDesigner } from './designer.js';
 import { initCharThumbs, fillSlotThumb, fillResultThumbs, openCharThumb, removeOwnThumb, ownUrl } from './charthumbs.js';
 import {
@@ -13,7 +13,7 @@ import {
   isEmpty as composeEmpty, sceneNow,
 } from './composer.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const STATE_KEY = 'rs.state.v1';
 const TOKEN_KEY = 'rs.token';
 const POOL_KEY = 'poolBlob';
@@ -1827,7 +1827,7 @@ function openViewer({ blob, url, meta, id, revoke }) {
     <div class="bar">
       <button class="btn primary" type="button" id="vSave">저장</button>
       <button class="btn" type="button" id="vShare">공유</button>
-      ${m.styleTest ? '<button class="btn" type="button" id="vMix">이 조합 · 시드 불러오기</button>'
+      ${m.styleTest ? '<button class="btn" type="button" id="vMix">이 조합 · 시드 불러오기</button><button class="btn" type="button" id="vThumb">조합 썸네일로</button>'
     : m.design ? '' : '<button class="btn" type="button" id="vReuse">이 프롬프트로</button>'}
       ${id ? '<button class="btn danger" type="button" id="vDel">삭제</button>' : ''}
       <button class="btn" type="button" id="vClose" style="margin-left:auto">닫기</button>
@@ -1845,6 +1845,8 @@ function openViewer({ blob, url, meta, id, revoke }) {
     switchTab('style');
     toast(`이 그림의 작가 조합과 시드 ${m.seed} 를 불러왔습니다 (시드 고정)`);
   });
+  const vThumb = $('#vThumb', el);
+  if (vThumb) vThumb.addEventListener('click', () => pickMixForThumb({ blob, meta: m })); // 고르는 창이 이 창을 대신한다
   const vReuse = $('#vReuse', el);
   if (vReuse) vReuse.addEventListener('click', () => {
     S.current = { row: null, body: m.body || '', source: m.source || [], removed: [], rating: '', size: [m.width, m.height] };

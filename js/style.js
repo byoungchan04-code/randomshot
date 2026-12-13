@@ -1,5 +1,6 @@
 // 그림체 화면: 작가 견본 그림을 보며 작가를 고르고 가중치를 맞춰 프리셋의 선행 프롬프트에 넣는다.
 import * as A from './artists.js';
+import { setOwnThumb, removeOwnThumb, shrinkForThumb, ownUrl } from './charthumbs.js';
 
 const PAGE = 9; // 3×3 한 쪽
 const DEFAULT_W = 0.5;
@@ -214,7 +215,7 @@ function renderMix() {
       <button class="btn small" type="button" id="mixReload">프리셋에서 읽기</button>
       <button class="btn small" type="button" id="mixRandom">🎲 3명 더하기</button>
       <button class="btn small" type="button" id="mixSave">저장</button>
-      <button class="btn small" type="button" id="mixLoad">저장된 조합 (${(S().mixes || []).length})</button>
+      <button class="btn small" type="button" id="mixLoad">저장된 조합 (${savedMixes().length})</button>
       <button class="btn small danger" type="button" id="mixClear" ${m.artists.length ? '' : 'disabled'}>비우기</button>
     </div>
     <p class="hint">적용하면 선행 프롬프트의 작가 부분만 이 조합으로 바뀌고 나머지 태그는 그대로입니다.</p>`;
@@ -295,7 +296,8 @@ function testCfg() {
   return t;
 }
 const newSeed = () => 1 + Math.floor(Math.random() * 4294967294);
-const onArtists = () => mix().artists.filter((a) => a.on !== false && a.name).map((a) => ({ name: a.name, w: a.w }));
+const liveArts = (artists) => (artists || []).filter((a) => a.on !== false && a.name).map((a) => ({ name: a.name, w: a.w }));
+const onArtists = () => liveArts(mix().artists);
 
 function testPrompt() {
   const t = testCfg();
@@ -357,7 +359,7 @@ function paintTestStrip() {
   strip.innerHTML = busyTile + testResults.map((r, i) => `<button type="button" class="st-tile" data-st="${i}" aria-label="테스트 그림 ${testResults.length - i}">
       <span class="st-img"><img src="${r.url}" alt=""><span class="no">#${testResults.length - i}</span></span>
       <span class="cap">${esc(testCaption(i))}</span></button>`).join('')
-    || '<div class="hint" style="margin:0">같은 프롬프트 · 같은 시드로 조합만 바꿔 가며 비교합니다. 그림을 누르면 크게 보고 그 조합을 다시 불러올 수 있습니다.</div>';
+    || '<div class="hint" style="margin:0">같은 프롬프트 · 같은 시드로 조합만 바꿔 가며 비교합니다. 그림을 누르면 크게 보고 그 조합을 다시 불러오거나 저장된 조합의 썸네일로 쓸 수 있습니다.</div>';
   $$('[data-st]', strip).forEach((b) => b.addEventListener('click', () => {
     const r = testResults[Number(b.dataset.st)];
     ctx.openViewer({ blob: r.blob, url: r.url, meta: r.meta });
@@ -418,10 +420,14 @@ async function runTest() {
 }
 
 /** 기록 · 테스트 그림에서 '이 조합 · 시드 불러오기'. */
-export function restoreStyleTest(meta) {
+function metaArts(meta) {
   let arts = Array.isArray(meta.mixArtists) ? meta.mixArtists : [];
   if (!arts.length && meta.artists) for (const p of A.parseArtistPieces(meta.artists)) if (p.artists) arts = arts.concat(p.artists);
-  mix().artists = arts.map((a) => ({ name: a.name, w: a.w, on: true }));
+  return arts.map((a) => ({ name: a.name, w: a.w }));
+}
+
+export function restoreStyleTest(meta) {
+  mix().artists = metaArts(meta).map((a) => ({ name: a.name, w: a.w, on: true }));
   const t = testCfg();
   t.lock = true;
   if (Number(meta.seed) > 0) t.seed = Number(meta.seed);
@@ -512,27 +518,81 @@ function addRandom(n) {
   ctx.toast(`작가 ${added}명을 무작위로 더했습니다`);
 }
 
-function saveMix() {
+// ---------------------------------------------------------------- 저장된 조합
+// 썸네일: 빠른 테스트 그림을 512px WebP 로 줄여 IndexedDB 'ct:<조합 id>' 에 둔다(캐릭터 · 배경 썸네일과 같은 자리).
+function savedMixes() {
+  if (!Array.isArray(S().mixes)) S().mixes = [];
+  let changed = false;
+  for (const x of S().mixes) if (!x.id) { x.id = ctx.uid(); changed = true; } // 1.5 까지는 id 없이 저장했다
+  if (changed) ctx.save();
+  return S().mixes;
+}
+
+/** 켜진 작가와 가중치가 같은가(순서는 보지 않는다). */
+function sameArts(a, b) {
+  if (a.length !== b.length) return false;
+  const m = new Map(a.map((x) => [x.name, x.w]));
+  return b.every((x) => m.has(x.name) && Math.abs(m.get(x.name) - x.w) < 1e-9);
+}
+
+/** 이름이 같은 조합은 덮어쓴다. 작가가 달라졌으면 옛 썸네일은 그 조합의 그림이 아니므로 지운다. */
+async function storeMix(name, artists) {
+  const list = savedMixes();
+  const old = list.find((x) => x.name === name);
+  const rec = { id: old ? old.id : ctx.uid(), name, artists: artists.map((a) => ({ ...a })), time: Date.now() };
+  S().mixes = [rec, ...list.filter((x) => x.name !== name)];
+  ctx.save();
+  if (old && !sameArts(liveArts(old.artists), liveArts(rec.artists))) await removeOwnThumb(rec.id);
+  return rec;
+}
+
+async function putMixThumb(rec, blob) {
+  try {
+    await setOwnThumb(rec.id, await shrinkForThumb(blob, 512));
+    return true;
+  } catch (e) {
+    console.warn('조합 썸네일 저장 실패', e);
+    return false;
+  }
+}
+
+function fillMixThumbs(root) {
+  $$('[data-mixthumb]', root).forEach(async (el) => {
+    const url = await ownUrl(el.dataset.mixthumb).catch(() => null);
+    if (url) { $('img', el).src = url; el.classList.add('has'); } else el.classList.add('noimg');
+  });
+}
+
+async function saveMix() {
   const m = mix();
   if (!m.artists.length) { ctx.toast('조합이 비어 있습니다', true); return; }
   const name = (prompt('조합 이름', m.from ? `${m.from} 그림체` : '새 그림체') || '').trim();
   if (!name) return;
-  S().mixes = (S().mixes || []).filter((x) => x.name !== name);
-  S().mixes.unshift({ name, artists: m.artists.map((a) => ({ ...a })), time: Date.now() });
-  ctx.save();
+  const rec = await storeMix(name, m.artists);
+  // 방금 이 조합 그대로 그려 본 그림이 있으면 그 그림이 썸네일이 된다.
+  const hit = testResults.find((r) => sameArts(r.arts, liveArts(rec.artists)));
+  const thumbed = hit ? await putMixThumb(rec, hit.blob) : false;
   renderMix();
-  ctx.toast(`'${name}' 으로 저장했습니다`);
+  ctx.toast(thumbed ? `'${name}' 으로 저장했습니다 (테스트 그림을 썸네일로)` : `'${name}' 으로 저장했습니다`);
 }
 
 function openSavedMixes() {
-  const list = S().mixes || [];
+  const list = savedMixes();
   ctx.openSheet(`
     <h3>저장된 조합</h3>
-    <div>${list.map((x, i) => `<div class="result-item"><div class="grow"><div class="name">${esc(x.name)}</div>
+    <div>${list.map((x, i) => `<div class="result-item mix-item">
+      <button type="button" class="mixthumb" data-mixthumb="${esc(x.id)}" data-big="${i}" aria-label="${esc(x.name)} 썸네일"><img alt=""></button>
+      <div class="grow"><div class="name">${esc(x.name)}</div>
       <div class="sub">${esc(A.mixToText(x.artists))}</div></div>
       <div class="col"><button class="btn small" type="button" data-load="${i}">불러오기</button>
       <button class="btn small danger" type="button" data-del="${i}">삭제</button></div></div>`).join('') || '<div class="empty">저장된 조합이 없습니다</div>'}</div>
+    ${list.length ? '<p class="hint">⚡ 바로 그려 본 그림을 눌러 크게 연 뒤 [조합 썸네일로] 를 누르면 그 그림이 조합의 썸네일이 됩니다.</p>' : ''}
     <div class="row" style="margin-top:12px"><button class="btn" type="button" id="smClose">닫기</button></div>`, (sheet) => {
+    fillMixThumbs(sheet);
+    $$('[data-big]', sheet).forEach((b) => b.addEventListener('click', () => {
+      if (!b.classList.contains('has')) { ctx.toast('아직 썸네일이 없습니다. 테스트 그림에서 [조합 썸네일로] 를 누르세요'); return; }
+      openMixThumb(list[Number(b.dataset.big)]);
+    }));
     $$('[data-load]', sheet).forEach((b) => b.addEventListener('click', () => {
       const x = list[Number(b.dataset.load)];
       mix().artists = x.artists.map((a) => ({ ...a }));
@@ -547,10 +607,81 @@ function openSavedMixes() {
       if (!confirm(`'${x.name}' 조합을 지울까요?`)) return;
       S().mixes = list.filter((y) => y !== x);
       ctx.save();
+      removeOwnThumb(x.id);
       ctx.closeModal();
       renderMix();
     }));
     $('#smClose', sheet).addEventListener('click', () => ctx.closeModal());
+  });
+}
+
+/** 조합 썸네일 크게 보기. */
+async function openMixThumb(x) {
+  const url = await ownUrl(x.id).catch(() => null);
+  if (!url) return;
+  ctx.openSheet(`
+    <h3>${esc(x.name)}</h3>
+    <div class="artist-big mix-big"><img src="${url}" alt="${esc(x.name)} 썸네일"></div>
+    <p class="hint">${esc(A.mixToText(x.artists))}</p>
+    <div class="row" style="margin-top:10px">
+      <button class="btn" type="button" id="mbBack">‹ 목록</button>
+      <button class="btn danger" type="button" id="mbDel">썸네일 지우기</button>
+      <button class="btn" type="button" id="mbClose" style="margin-left:auto">닫기</button>
+    </div>`, (sheet) => {
+    $('#mbBack', sheet).addEventListener('click', () => openSavedMixes());
+    $('#mbDel', sheet).addEventListener('click', async () => {
+      if (!confirm(`'${x.name}' 조합의 썸네일을 지울까요? (조합은 그대로입니다)`)) return;
+      await removeOwnThumb(x.id);
+      openSavedMixes();
+    });
+    $('#mbClose', sheet).addEventListener('click', () => ctx.closeModal());
+  });
+}
+
+/** 테스트 그림(크게 보기 창)에서 '조합 썸네일로': 새 조합으로 저장하거나 저장된 조합 하나를 고른다. */
+export function pickMixForThumb({ blob, meta }) {
+  if (!blob) return;
+  const arts = metaArts(meta || {});
+  const same = (x) => arts.length > 0 && sameArts(liveArts(x.artists), arts);
+  const list = savedMixes().slice().sort((a, b) => Number(same(b)) - Number(same(a))); // 같은 조합을 위로
+  const url = URL.createObjectURL(blob);
+  const done = (msg) => {
+    ctx.closeModal();
+    if ($('#mixCard') && idx) renderMix();
+    ctx.toast(msg);
+  };
+  ctx.openSheet(`
+    <h3>조합 썸네일로 쓰기</h3>
+    <div class="row" style="gap:10px;align-items:flex-start;flex-wrap:nowrap">
+      <span class="mixthumb has lg"><img src="${url}" alt=""></span>
+      <div class="grow"><div class="sub mono" style="word-break:break-word">${esc(A.mixToText(arts.map((a) => ({ ...a, on: true })))) || '(작가 정보 없음)'}</div>
+        ${arts.length ? '<button class="btn primary small" type="button" id="mtNew" style="margin-top:8px">＋ 이 조합을 새로 저장하고 썸네일로</button>' : ''}</div>
+    </div>
+    <h3 style="margin-top:14px">저장된 조합에 쓰기</h3>
+    <div>${list.map((x, i) => `<div class="result-item mix-item">
+      <span class="mixthumb" data-mixthumb="${esc(x.id)}"><img alt=""></span>
+      <div class="grow"><div class="name">${esc(x.name)}${same(x) ? ' <span class="pill v5" style="font-size:11px;font-weight:400">같은 조합</span>' : ''}</div>
+      <div class="sub">${esc(A.mixToText(x.artists))}</div></div>
+      <button class="btn small" type="button" data-pick="${i}">썸네일로</button></div>`).join('') || '<div class="empty" style="padding:16px">저장된 조합이 없습니다</div>'}</div>
+    <div class="row" style="margin-top:12px"><button class="btn" type="button" id="mtClose">닫기</button></div>`, (sheet) => {
+    ctx.setModalCleanup(() => URL.revokeObjectURL(url));
+    fillMixThumbs(sheet);
+    const mtNew = $('#mtNew', sheet);
+    if (mtNew) mtNew.addEventListener('click', async () => {
+      const name = (prompt('조합 이름', '새 그림체') || '').trim();
+      if (!name) return;
+      const old = savedMixes().find((x) => x.name === name);
+      if (old && !confirm(`'${name}' 조합이 이미 있습니다. 이 그림의 조합으로 덮어쓸까요?`)) return;
+      const rec = await storeMix(name, arts.map((a) => ({ ...a, on: true })));
+      const ok = await putMixThumb(rec, blob);
+      done(ok ? `'${name}' 으로 저장하고 썸네일을 정했습니다` : `'${name}' 으로 저장했지만 썸네일은 저장하지 못했습니다`);
+    });
+    $$('[data-pick]', sheet).forEach((b) => b.addEventListener('click', async () => {
+      const x = list[Number(b.dataset.pick)];
+      const ok = await putMixThumb(x, blob);
+      done(ok ? `'${x.name}' 조합의 썸네일로 정했습니다` : '썸네일을 저장하지 못했습니다');
+    }));
+    $('#mtClose', sheet).addEventListener('click', () => ctx.closeModal());
   });
 }
 
