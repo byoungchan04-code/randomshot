@@ -13,7 +13,7 @@ import {
   isEmpty as composeEmpty, sceneNow,
 } from './composer.js';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 const STATE_KEY = 'rs.state.v1';
 const TOKEN_KEY = 'rs.token';
 const POOL_KEY = 'poolBlob';
@@ -1104,7 +1104,7 @@ function fillBgThumbs(root) {
 }
 
 function bgRowHtml(b, extra = '') {
-  return `<div class="result-item bg-item"><span class="bgthumb" data-bgthumb="${esc(b.id)}"><img alt=""></span>
+  return `<div class="result-item bg-item"><span class="bgthumb" data-bgthumb="${esc(b.id)}"><img alt="" decoding="async"></span>
     <div class="grow" style="min-width:0"><div class="name">${esc(b.name || '이름 없음')}</div><div class="sub bg-sub">${esc(b.prompt)}</div></div>${extra}</div>`;
 }
 
@@ -1702,7 +1702,7 @@ function slotHtml(c, i) {
         <button class="btn small danger" type="button" data-rm="${i}" aria-label="삭제">✕</button>
       </div>
       <div class="slot-body">
-        <button type="button" class="cthumb" data-cthumb="${i}" aria-label="썸네일 크게 보기"><img alt=""><span class="ini">${esc((charLabel(c) || '?').slice(0, 1))}</span></button>
+        <button type="button" class="cthumb" data-cthumb="${i}" aria-label="썸네일 크게 보기"><img alt="" decoding="async"><span class="ini">${esc((charLabel(c) || '?').slice(0, 1))}</span></button>
         <textarea data-cf="prompt" data-i="${i}" rows="3" spellcheck="false">${esc(c.prompt)}</textarea>
       </div>
       <details style="margin-top:6px"><summary class="hint">캐릭터 네거티브(UC)${c.uc ? ' · 있음' : ''}</summary>

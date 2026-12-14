@@ -1,6 +1,6 @@
 // 그림체 화면: 작가 견본 그림을 보며 작가를 고르고 가중치를 맞춰 프리셋의 선행 프롬프트에 넣는다.
 import * as A from './artists.js';
-import { setOwnThumb, removeOwnThumb, shrinkForThumb, ownUrl } from './charthumbs.js';
+import { setOwnThumb, removeOwnThumb, encodeThumb, ownUrl } from './charthumbs.js';
 
 const PAGE = 9; // 3×3 한 쪽
 const DEFAULT_W = 0.5;
@@ -519,7 +519,7 @@ function addRandom(n) {
 }
 
 // ---------------------------------------------------------------- 저장된 조합
-// 썸네일: 빠른 테스트 그림을 512px WebP 로 줄여 IndexedDB 'ct:<조합 id>' 에 둔다(캐릭터 · 배경 썸네일과 같은 자리).
+// 썸네일: 빠른 테스트 그림을 크기 그대로 WebP 로 바꿔 IndexedDB 'ct:<조합 id>' 에 둔다(캐릭터 · 배경 썸네일과 같은 자리).
 function savedMixes() {
   if (!Array.isArray(S().mixes)) S().mixes = [];
   let changed = false;
@@ -548,7 +548,7 @@ async function storeMix(name, artists) {
 
 async function putMixThumb(rec, blob) {
   try {
-    await setOwnThumb(rec.id, await shrinkForThumb(blob, 512));
+    await setOwnThumb(rec.id, await encodeThumb(blob));
     return true;
   } catch (e) {
     console.warn('조합 썸네일 저장 실패', e);
@@ -581,7 +581,7 @@ function openSavedMixes() {
   ctx.openSheet(`
     <h3>저장된 조합</h3>
     <div>${list.map((x, i) => `<div class="result-item mix-item">
-      <button type="button" class="mixthumb" data-mixthumb="${esc(x.id)}" data-big="${i}" aria-label="${esc(x.name)} 썸네일"><img alt=""></button>
+      <button type="button" class="mixthumb" data-mixthumb="${esc(x.id)}" data-big="${i}" aria-label="${esc(x.name)} 썸네일"><img alt="" decoding="async"></button>
       <div class="grow"><div class="name">${esc(x.name)}</div>
       <div class="sub">${esc(A.mixToText(x.artists))}</div></div>
       <div class="col"><button class="btn small" type="button" data-load="${i}">불러오기</button>
@@ -659,7 +659,7 @@ export function pickMixForThumb({ blob, meta }) {
     </div>
     <h3 style="margin-top:14px">저장된 조합에 쓰기</h3>
     <div>${list.map((x, i) => `<div class="result-item mix-item">
-      <span class="mixthumb" data-mixthumb="${esc(x.id)}"><img alt=""></span>
+      <span class="mixthumb" data-mixthumb="${esc(x.id)}"><img alt="" decoding="async"></span>
       <div class="grow"><div class="name">${esc(x.name)}${same(x) ? ' <span class="pill v5" style="font-size:11px;font-weight:400">같은 조합</span>' : ''}</div>
       <div class="sub">${esc(A.mixToText(x.artists))}</div></div>
       <button class="btn small" type="button" data-pick="${i}">썸네일로</button></div>`).join('') || '<div class="empty" style="padding:16px">저장된 조합이 없습니다</div>'}</div>

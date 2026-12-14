@@ -56,16 +56,23 @@ export async function removeOwnThumb(id) {
   forget(id);
 }
 
-/** 그림을 긴 변 maxPx 로 줄여 WebP 로(투명 배경을 살린다). */
-export async function shrinkForThumb(blob, maxPx = 512) {
+/**
+ * 썸네일로 둘 그림: 크기는 그대로 두고 WebP 로만 바꾼다(투명 배경을 살린다).
+ * 크게 보기에서 폰 화면을 채워 보여 주므로 줄이면 흐려진다(1.6.0 까지는 긴 변 512px 로 줄였다).
+ * 긴 변이 THUMB_MAX_PX 를 넘는 그림만 그 크기로 줄인다.
+ */
+const THUMB_MAX_PX = 2048;
+export async function encodeThumb(blob) {
   const bmp = await createImageBitmap(blob);
-  const scale = Math.min(1, maxPx / Math.max(bmp.width, bmp.height));
+  const scale = Math.min(1, THUMB_MAX_PX / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * scale);
   c.height = Math.round(bmp.height * scale);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close?.();
-  return new Promise((res) => c.toBlob((b) => res(b || blob), 'image/webp', 0.86));
+  return new Promise((res) => c.toBlob((b) => res(b || blob), 'image/webp', 0.92));
 }
 
 /** 슬롯 칸 하나(el 안의 <img>)를 채운다. */

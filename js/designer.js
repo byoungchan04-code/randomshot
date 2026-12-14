@@ -3,7 +3,7 @@
 // 고른 그림은 그 캐릭터의 썸네일이 된다.
 // 배경 디자인: 같은 화면으로 NAIA Interactive 장면 태그(장소 · 하늘 · 사물 · 빛)를 골라 저장된 배경을 만든다.
 import { splitPromptKeepGroups } from './prompt.js';
-import { setOwnThumb, shrinkForThumb, ownUrl } from './charthumbs.js';
+import { setOwnThumb, encodeThumb, ownUrl } from './charthumbs.js';
 import * as A from './artists.js';
 import { loadScene, sceneThumbs } from './composer.js';
 
@@ -487,7 +487,7 @@ async function openKind(kind, slotIndex, onDone) {
     ctx.save();
     const c = cands[picked];
     if (c) {
-      try { await setOwnThumb(target.id, await shrinkForThumb(c.blob, 512)); } catch (e) { console.warn('썸네일 저장 실패', e); }
+      try { await setOwnThumb(target.id, await encodeThumb(c.blob)); } catch (e) { console.warn('썸네일 저장 실패', e); }
     }
     dirty = false;
     ctx.toast(`${K.noun} '${st.name || '이름 없음'}' 을 저장했습니다${c ? ' (썸네일 포함)' : ''}`);
